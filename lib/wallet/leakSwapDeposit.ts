@@ -10,7 +10,7 @@ import { getMoneroWalletState, unlockMoneroWallet } from './moneroVault';
 import { resolveSwapWalletId } from './swapHandshakeVault';
 import { verifyAgreementApplication } from './swapRecordVault';
 import { assertAgreementPrograms, agreementSponsorAddress } from './swapAgreementArtifact';
-import { SPONSOR_FUNDING_MICROALGOS } from './swapAgreementTransactions';
+import { agreementSponsorFunding, assertAgreementEscrowFunding } from './swapAgreementTransactions';
 import { computeCombinedAddressWithPrivateAndPublic } from './moneroWallet';
 import { assertAgreementState } from 'leakswap-utils/dist/swapAgreement.js';
 import { assertSwapFundingTime } from './swapTimingPolicy';
@@ -39,7 +39,7 @@ export async function resolveLeakSwapDeposit(
   if (!network.genesisHash) throw new Error('Algod did not return its genesis hash.');
   const app = await algod.getApplicationByID(BigInt(params.appId)).do();
   if (!app.params) throw new Error('Swap application is unavailable.');
-  assertAgreementPrograms(app.params.approvalProgram, app.params.clearStateProgram);
+  assertAgreementPrograms(app.params.approvalProgram, app.params.clearStateProgram, agreement);
   const value = (name: string) => {
     const entry = (app.params?.globalState ?? []).find(
       (entry) => new TextDecoder().decode(entry.key) === name,
@@ -57,6 +57,16 @@ export async function resolveLeakSwapDeposit(
     xinPublicSpendKey: bytesToHex(value('xinXternalPK').bytes),
     t0: Number(value('t0').uint),
     t1: Number(value('t1').uint),
+    ...('asset' in offer
+      ? {
+          contract: 'asa' as const,
+          asset: {
+            id: value('swapAsset').uint.toString(),
+            amount: value('quantity').uint.toString(),
+            decimals: offer.asset.decimals,
+          },
+        }
+      : {}),
   });
   if (value('aliReady').uint !== 0n)
     throw new Error('This swap is already ready; do not deposit again.');
@@ -68,13 +78,12 @@ export async function resolveLeakSwapDeposit(
     .accountInformation(algosdk.getApplicationAddress(BigInt(params.appId)))
     .do();
   // Anyone can add ALGO to the escrow, so extra dust must not block the deposit; only a shortfall does.
-  if (escrow.amount < BigInt(agreement.offer.payload.algoAmount))
-    throw new Error('ALGO funding is below the authenticated amount.');
+  assertAgreementEscrowFunding(escrow, agreement);
   // Without sponsor funds a zero-ALGO Xin cannot pay the claim's fees, so check before any XMR is locked.
   const sponsor = await algod
     .accountInformation(agreementSponsorAddress(BigInt(params.appId), agreement))
     .do();
-  if (sponsor.amount < SPONSOR_FUNDING_MICROALGOS)
+  if (sponsor.amount < agreementSponsorFunding(agreement))
     throw new Error(
       'The fee sponsor account is not fully funded. Do not deposit; ask Ali to fund the swap.',
     );

@@ -14,6 +14,12 @@ import { formatAtomic } from '../../lib/wallet/formatAtomic';
 import CopyValue from './CopyValue';
 import MoneroConfirmation from './MoneroConfirmation';
 
+export interface MoneroOutgoingStatus {
+  scope: string;
+  pending: boolean;
+  confirmedHeight?: number;
+}
+
 export function activityStatusLabel(activity: Activity, receipt?: TransactionStatus): string {
   if (receipt?.state === 'confirmed')
     return `Confirmed in block ${receipt.block}${receipt.confirmations === undefined ? ' (confirmation count unavailable)' : ` (${receipt.confirmations} confirmations)`}`;
@@ -28,18 +34,48 @@ export default function MoneroActivity({
   address,
   config,
   lockSecret,
+  onStatusChange,
 }: {
   address: string;
   config: MoneroNetworkConfig;
   lockSecret: string;
+  onStatusChange?: (status: MoneroOutgoingStatus) => void;
 }) {
   const [activities, setActivities] = useState<Activity[]>([]);
   const [receipts, setReceipts] = useState<Record<string, TransactionStatus>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
+  const [loaded, setLoaded] = useState(false);
   const scopeKey = JSON.stringify(activityScope(address, config));
   const configKey = JSON.stringify(config);
+
+  useEffect(() => {
+    const confirmedHeights = activities.flatMap((activity) => {
+      const receipt = receipts[activity.hash];
+      const height = Number(receipt?.block);
+      return receipt?.state === 'confirmed' && Number.isSafeInteger(height) && height > 0
+        ? [height]
+        : [];
+    });
+    onStatusChange?.({
+      scope: JSON.stringify([address, config]),
+      pending:
+        !loaded ||
+        Boolean(error) ||
+        activities.some((activity) => {
+          const receipt = receipts[activity.hash];
+          return (
+            Boolean(errors[activity.hash]) ||
+            (receipt?.state !== 'rejected' &&
+              (receipt?.state !== 'confirmed' ||
+                !Number.isSafeInteger(Number(receipt.block)) ||
+                Number(receipt.block) <= 0))
+          );
+        }),
+      confirmedHeight: confirmedHeights.length ? Math.max(...confirmedHeights) : undefined,
+    });
+  }, [scopeKey, configKey, loaded, error, activities, receipts, errors, onStatusChange]);
 
   useEffect(() => {
     let active = true;
@@ -48,6 +84,7 @@ export default function MoneroActivity({
     setActivities([]);
     setReceipts({});
     setErrors({});
+    setLoaded(false);
     async function load() {
       if (busy) {
         dirty = true;
@@ -63,6 +100,7 @@ export default function MoneroActivity({
         if (active) {
           setActivities(saved);
           setError(null);
+          setLoaded(true);
         }
       } catch (failure) {
         console.error('Unable to load outgoing Monero activity', failure);

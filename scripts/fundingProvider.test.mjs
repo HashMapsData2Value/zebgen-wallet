@@ -148,6 +148,40 @@ test('handshake provider accepts only structured terms and link-only responses',
   }
 });
 
+test('ASA invitation provider accepts Testnet USDC terms without weakening strict field checks', () => {
+  const terms = {
+    contract: 'asa',
+    asset: { id: '10458941', amount: '1000000', decimals: 6 },
+    feePolicy: 'asa-0.5%-if-eligible',
+    reservePolicy: 'return-to-ali',
+    deadlineUnit: 'round',
+    xmrAmount: '1000000000',
+    t0: 70007300,
+    t1: 70014500,
+  };
+  assert.doesNotThrow(() => validateProviderRequest('createSwapInvite', terms));
+  for (const changes of [
+    { algoAmount: '1000000' },
+    { contract: 'other' },
+    { feePolicy: 'none' },
+    { reservePolicy: 'keep' },
+    { asset: null },
+    { asset: [] },
+    { asset: { ...terms.asset, id: '0' } },
+    { asset: { ...terms.asset, id: '18446744073709551616' } },
+    { asset: { ...terms.asset, amount: '0' } },
+    { asset: { ...terms.asset, amount: '18446744073709551616' } },
+    { asset: { ...terms.asset, decimals: 8 } },
+    { asset: { ...terms.asset, extra: true } },
+    { xmrAmount: '0' },
+    { t1: terms.t0 },
+    { t0: 1.5 },
+    { createdRound: 70000000 },
+  ]) {
+    assert.throws(() => validateProviderRequest('createSwapInvite', { ...terms, ...changes }));
+  }
+});
+
 test('every share operation rejects malformed agreement digests before approval', () => {
   for (const type of [
     'getMoneroShareInfo',

@@ -9,10 +9,16 @@ import { leakySign } from '../lib/wallet/leakySign.ts';
 import {
   assertSafeSigningRequest,
   checkAgreementTransaction,
+  assertAgreementEscrowFunding,
 } from '../lib/wallet/swapAgreementTransactions.ts';
 import { validateProviderRequest } from '../lib/provider/fundingValidation.ts';
 import * as roundTiming from 'leakswap-utils/dist/swapTiming.js';
-import { artifactApi, canonical, programs } from './helpers/swapAgreementArtifact.mjs';
+import {
+  artifactApi,
+  canonical,
+  asaCanonical,
+  programs,
+} from './helpers/swapAgreementArtifact.mjs';
 
 test('settlement accepts only the authenticated identity and action, not page-selected transaction fields', () => {
   const params = { agreementDigest: 'ab'.repeat(32), appId: '42', action: 'claim' };
@@ -33,7 +39,7 @@ test('settlement accepts only the authenticated identity and action, not page-se
   }
 });
 
-function fixture(action = 'claim', legacyDeadlines = false) {
+function fixture(action = 'claim', legacyDeadlines = false, asa = false) {
   const party = algosdk.generateAccount();
   const other = algosdk.generateAccount();
   const genesisHash = new Uint8Array(32).fill(1);
@@ -42,11 +48,15 @@ function fixture(action = 'claim', legacyDeadlines = false) {
     action,
     minFee: 1000n,
     balance: 5000000n,
-    sponsorBalance: 209000n,
+    sponsorBalance: asa ? 218000n : 209000n,
+    assets: asa ? [{ assetId: 10458941n, amount: 5000000n, isFrozen: false }] : undefined,
+    recipientOptedIn: false,
+    recipientFrozen: false,
+    recipientBalance: 0n,
     ready: 1n,
     round: legacyDeadlines ? 9000000 : now,
     timestamp: now,
-    ...programs(canonical),
+    ...programs(asa ? asaCanonical : canonical),
     t0: now + 3600,
     t1: now + 7200,
     wrongParty: false,
@@ -87,6 +97,13 @@ function fixture(action = 'claim', legacyDeadlines = false) {
       },
     },
   };
+  if (asa) {
+    delete agreement.offer.payload.algoAmount;
+    Object.assign(agreement.offer.payload, {
+      contract: 'asa',
+      asset: { id: '10458941', amount: '5000000', decimals: 6 },
+    });
+  }
   if (legacyDeadlines) {
     delete agreement.offer.payload.deadlineUnit;
     delete agreement.offer.payload.createdRound;
@@ -125,12 +142,25 @@ function fixture(action = 'claim', legacyDeadlines = false) {
       };
     },
     accountInformation: (address) => ({
-      do: async () => ({
-        amount:
-          address.toString() === sponsor.address().toString()
-            ? state.sponsorBalance
-            : state.balance,
-      }),
+      do: async () => {
+        if (asa && address.toString() === party.addr.toString()) {
+          if (state.recipientError) throw state.recipientError;
+          return {
+            amount: state.recipientBalance,
+            minBalance: state.recipientOptedIn ? 200000n : 100000n,
+            assets: state.recipientOptedIn
+              ? [{ assetId: 10458941n, amount: 0n, isFrozen: state.recipientFrozen }]
+              : [],
+          };
+        }
+        return {
+          amount:
+            address.toString() === sponsor.address().toString()
+              ? state.sponsorBalance
+              : state.balance,
+          assets: state.assets,
+        };
+      },
     }),
     simulateTransactions: (request) => ({
       do: async () => {
@@ -157,7 +187,7 @@ function fixture(action = 'claim', legacyDeadlines = false) {
     sendRawTransaction: (blobs) => ({
       do: async () => {
         calls.push('broadcast');
-        assert.equal(blobs.length, 2);
+        assert.equal(blobs.length, asa && !state.recipientOptedIn ? 3 : 2);
         if (state.submitError) throw new Error('lost response');
       },
     }),
@@ -205,7 +235,11 @@ function fixture(action = 'claim', legacyDeadlines = false) {
       verifyAgreementApplication: async () => {
         calls.push('verify');
         if (state.verifyFailure) throw new Error('Wrong application');
-        artifactApi.assertAgreementPrograms(state.approvalProgram, state.clearStateProgram);
+        artifactApi.assertAgreementPrograms(
+          state.approvalProgram,
+          state.clearStateProgram,
+          agreement,
+        );
         Object.assign(agreement.offer.payload, { t0: state.t0, t1: state.t1 });
         return agreement;
       },
@@ -215,7 +249,11 @@ function fixture(action = 'claim', legacyDeadlines = false) {
       },
     },
     './swapAgreementArtifact': { agreementSponsorLogicSig: () => sponsor },
-    './swapAgreementTransactions': { assertSafeSigningRequest, checkAgreementTransaction },
+    './swapAgreementTransactions': {
+      assertSafeSigningRequest,
+      checkAgreementTransaction,
+      assertAgreementEscrowFunding,
+    },
     './leakySign': {
       leakySign: (...args) => {
         calls.push('leaky-sign');
@@ -260,6 +298,163 @@ function fixture(action = 'claim', legacyDeadlines = false) {
       ),
   };
 }
+
+for (const action of ['claim', 'refund'])
+  for (const optedIn of [false, true])
+    test(`ASA ${action} constructs the exact ${optedIn ? 'two' : 'three'}-transaction sponsored group`, async () => {
+      const current = fixture(action, false, true);
+      current.state.recipientOptedIn = optedIn;
+      if (action === 'refund') {
+        current.state.ready = 0n;
+        current.state.assets[0].amount = 0n;
+      }
+      const result = await current.run();
+      const group = current.group();
+      assert.equal(group.length, optedIn ? 2 : 3);
+      const call = group.at(-1).txn;
+      assert.equal(result.txId, call.txID());
+      assert.equal(call.fee, 12000n);
+      assert.equal(
+        bytesToHex(call.applicationCall.appArgs[0]),
+        bytesToHex(
+          algosdk.ABIMethod.fromSignature(
+            action === 'claim' ? 'leakyClaim(byte[])void' : 'leakyRefund(byte[])void',
+          ).getSelector(),
+        ),
+      );
+      assert.deepEqual(Array.from(call.applicationCall.foreignAssets), [10458941n]);
+      assert.equal(group[0].txn.payment.closeRemainderTo.toString(), call.sender.toString());
+      if (!optedIn) {
+        assert.equal(group[1].txn.assetTransfer.assetIndex, 10458941n);
+        assert.equal(group[1].txn.assetTransfer.amount, 0n);
+        assert.equal(group[1].txn.assetTransfer.receiver.toString(), call.sender.toString());
+        assert.equal(group[1].txn.fee, 0n);
+      }
+      assert.ok(current.calls.indexOf('simulate') < current.calls.indexOf('algo-sign'));
+    });
+
+for (const deposited of [0n, 1n, 4999999n, 5000000n, 10000000n]) {
+  for (const optedIn of [false, true]) {
+    test(`ASA leaky refund accepts available funding ${deposited} without requiring the committed quantity; opt-in=${optedIn}`, async () => {
+      const current = fixture('refund', false, true);
+      current.state.ready = 0n;
+      current.state.recipientOptedIn = optedIn;
+      current.state.assets[0].amount = deposited;
+      await current.run();
+      assert.equal(current.calls.filter((call) => call === 'broadcast').length, 1);
+      assert.equal(current.group().length, optedIn ? 2 : 3);
+      assert.ok(current.calls.indexOf('simulate') < current.calls.indexOf('algo-sign'));
+    });
+  }
+}
+
+for (const [name, change] of [
+  ['frozen escrow', { assets: [{ assetId: 10458941n, amount: 1n, isFrozen: true }] }],
+  ['missing escrow holding', { assets: [] }],
+  ['frozen recipient', { recipientOptedIn: true, recipientFrozen: true }],
+  ['underfunded sponsor', { sponsorBalance: 211999n }],
+  ['unsupported minimum fee', { minFee: 2000n }],
+]) {
+  test(`ASA leaky refund rejects ${name} before disclosing or signing a key`, async () => {
+    const current = fixture('refund', false, true);
+    current.state.ready = 0n;
+    Object.assign(current.state, change);
+    await assert.rejects(current.run());
+    assert.equal(current.calls.includes('leaky-sign'), false);
+    assert.equal(current.calls.includes('algo-sign'), false);
+    assert.equal(current.calls.includes('broadcast'), false);
+  });
+}
+
+for (const [name, change] of [
+  ['missing escrow holding', { assets: [] }],
+  ['wrong escrow asset', { assets: [{ assetId: 31566704n, amount: 5000000n, isFrozen: false }] }],
+  ['short token balance', { assets: [{ assetId: 10458941n, amount: 4999999n, isFrozen: false }] }],
+  ['frozen escrow', { assets: [{ assetId: 10458941n, amount: 5000000n, isFrozen: true }] }],
+  ['frozen recipient', { recipientOptedIn: true, recipientFrozen: true }],
+  ['fresh recipient sponsor shortfall', { sponsorBalance: 211999n }],
+  ['recipient RPC failure', { recipientError: new Error('recipient RPC failed') }],
+  ['unsafe dynamic fee', { minFee: 2000n }],
+])
+  test(`ASA settlement rejects ${name} before revealing a key`, async () => {
+    const current = fixture('claim', false, true);
+    Object.assign(current.state, change);
+    await assert.rejects(current.run());
+    assert.equal(current.calls.includes('leaky-sign'), false);
+    assert.equal(current.calls.includes('simulate'), false);
+  });
+
+for (const action of ['claim', 'refund'])
+  for (const recipientOptedIn of [false, true])
+    for (const recipientBalance of [0n, 100000n, 200000n])
+      for (const minFee of [1000n, 1500n])
+        test(`ASA ${action}: opt-in=${recipientOptedIn}, recipient=${recipientBalance}, minimum fee=${minFee} enforces the exact sponsor boundary`, async () => {
+          const current = fixture(action, false, true);
+          Object.assign(current.state, { recipientOptedIn, recipientBalance, minFee });
+          if (action === 'refund') current.state.ready = 0n;
+          const required = 200000n - recipientBalance + 12n * minFee;
+          current.state.sponsorBalance = required - 1n;
+          await assert.rejects(current.run(), /underfunded by 1 microALGO/);
+          assert.equal(current.calls.includes('leaky-sign'), false);
+          assert.equal(current.calls.includes('algo-sign'), false);
+          assert.equal(current.calls.includes('broadcast'), false);
+          current.state.sponsorBalance = required;
+          await current.run();
+          assert.equal(current.group().length, recipientOptedIn ? 2 : 3);
+          assert.equal(current.group().at(-1).txn.fee, 12n * minFee);
+          assert.equal(current.calls.filter((call) => call === 'broadcast').length, 1);
+        });
+
+for (const [action, ready, position, allowed] of [
+  ['claim', 0n, 'before-t0', false],
+  ['claim', 0n, 'at-t0', false],
+  ['claim', 0n, 'after-t0', true],
+  ['claim', 0n, 'before-t1', true],
+  ['claim', 0n, 'at-t1', false],
+  ['claim', 1n, 'before-t0', true],
+  ['claim', 1n, 'at-t0', true],
+  ['claim', 1n, 'after-t0', true],
+  ['claim', 1n, 'before-t1', true],
+  ['claim', 1n, 'at-t1', false],
+  ['refund', 0n, 'before-t0', true],
+  ['refund', 0n, 'at-t0', true],
+  ['refund', 0n, 'after-t0', false],
+  ['refund', 0n, 'before-t1', false],
+  ['refund', 0n, 'at-t1', false],
+  ['refund', 1n, 'before-t0', false],
+  ['refund', 1n, 'at-t0', false],
+  ['refund', 1n, 'after-t0', false],
+  ['refund', 1n, 'before-t1', false],
+  ['refund', 1n, 'at-t1', false],
+])
+  test(`ASA ${action}: ready=${ready} at ${position} is ${allowed ? 'allowed' : 'blocked'}`, async () => {
+    const current = fixture(action, false, true);
+    current.state.ready = ready;
+    current.state.round = {
+      'before-t0': current.state.t0 - 1,
+      'at-t0': current.state.t0,
+      'after-t0': current.state.t0 + 1,
+      'before-t1': current.state.t1 - 1,
+      'at-t1': current.state.t1,
+    }[position];
+    if (allowed) {
+      await current.run();
+      assert.equal(current.calls.includes('broadcast'), true);
+    } else {
+      await assert.rejects(current.run(), /readiness or deadline|Settlement deadline passed/);
+      assert.equal(current.calls.includes('leaky-sign'), false);
+      assert.equal(current.calls.includes('broadcast'), false);
+    }
+  });
+
+test('ASA cancellation after simulation prevents signing all owned transactions', async () => {
+  const current = fixture('claim', false, true);
+  current.state.cancelAfterSimulation = true;
+  await assert.rejects(current.run(), /cancelled/);
+  assert.equal(current.group().length, 3);
+  assert.equal(current.calls.includes('algo-sign'), false);
+  assert.equal(current.calls.includes('broadcast'), false);
+});
 
 for (const action of ['claim', 'refund'])
   test(`wallet owns ${action} construction, signing and broadcast; returns only receipt`, async () => {

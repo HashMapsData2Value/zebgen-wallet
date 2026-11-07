@@ -14,6 +14,9 @@ const canonical = JSON.parse(
   readFileSync(new URL(`${artifactPath}LeakSwap.arc56.json`, moduleUrl), 'utf8'),
 );
 const template = readFileSync(new URL(`${artifactPath}FeeSponsorLSig.teal`, moduleUrl), 'utf8');
+const asaCanonical = JSON.parse(
+  readFileSync(new URL(`${artifactPath}AsaLeakSwap.json`, moduleUrl), 'utf8'),
+);
 const compiled = ts.transpileModule(readFileSync(moduleUrl, 'utf8'), {
   compilerOptions: {
     module: ts.ModuleKind.CommonJS,
@@ -27,6 +30,7 @@ const modules = {
   './tealAssembler': { assembleTeal },
   '@noble/hashes/utils.js': { bytesToHex },
   [`${artifactPath}LeakSwap.arc56.json`]: canonical,
+  [`${artifactPath}AsaLeakSwap.json`]: asaCanonical,
   [`${artifactPath}FeeSponsorLSig.teal?raw`]: template,
   '../provider/base64': {
     bytesToBase64: (bytes) => Buffer.from(bytes).toString('base64'),
@@ -95,6 +99,54 @@ test('wallet derives exact sponsor bytes and addresses locally without a node co
     assert.equal(
       api.agreementSponsorAddress(BigInt(vector.appId), agreement),
       vector.sponsorAddress,
+    );
+  }
+});
+
+test('ASA and ALGO signed agreements authorize only their own exact contract variant', () => {
+  const asaAgreement = { offer: { payload: { contract: 'asa' } } };
+  const asaApproval = Buffer.from(asaCanonical.byteCode.approval, 'base64');
+  const asaClear = Buffer.from(asaCanonical.byteCode.clear, 'base64');
+  const algoApproval = Buffer.from(canonical.byteCode.approval, 'base64');
+  const algoClear = Buffer.from(canonical.byteCode.clear, 'base64');
+  assert.doesNotThrow(() => api.assertAgreementPrograms(asaApproval, asaClear, asaAgreement));
+  assert.throws(
+    () => api.assertAgreementPrograms(asaApproval, asaClear),
+    /supported LeakSwap protocol/,
+  );
+  assert.throws(
+    () => api.assertAgreementPrograms(algoApproval, algoClear, asaAgreement),
+    /supported LeakSwap protocol/,
+  );
+  const altered = Buffer.from(asaApproval);
+  altered[altered.length - 1] ^= 1;
+  assert.throws(
+    () => api.assertAgreementPrograms(altered, asaClear, asaAgreement),
+    /supported LeakSwap protocol/,
+  );
+});
+
+test('ASA sponsor addresses match independent compiler fixtures across uint64 app IDs', () => {
+  for (const fixture of asaCanonical.sponsor.fixtures) {
+    const agreement = {
+      offer: {
+        payload: {
+          contract: 'asa',
+          aliAlgoAddress: algosdk.encodeAddress(Buffer.from(fixture.ali, 'hex')),
+        },
+      },
+      acceptance: {
+        payload: { xinAlgoAddress: algosdk.encodeAddress(Buffer.from(fixture.xin, 'hex')) },
+      },
+    };
+    const sponsor = api.agreementSponsorLogicSig(BigInt(fixture.appId), agreement);
+    assert.equal(Buffer.from(sponsor.address().publicKey).toString('hex'), fixture.address);
+    assert.notEqual(
+      sponsor.address().toString(),
+      api.agreementSponsorAddress(BigInt(fixture.appId), {
+        ...agreement,
+        offer: { payload: { aliAlgoAddress: agreement.offer.payload.aliAlgoAddress } },
+      }),
     );
   }
 });

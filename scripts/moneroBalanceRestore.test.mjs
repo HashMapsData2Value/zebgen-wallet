@@ -276,6 +276,53 @@ function harness(options = {}) {
   };
 }
 
+test('pending outgoing transfers replace misleading zeros without inventing a spendable balance', async (context) => {
+  const view = harness({
+    checkpoint: { ...checkpoint, balanceAtomic: '0', lockedAtomic: '0' },
+    props: { pendingOutgoing: true },
+  });
+  context.after(() => view.unmount());
+  view.render();
+  await view.settle();
+  assert.equal(view.amount(), 'Spendable ...');
+  assert.match(text(view.tree), /Locked: \.\.\./);
+  assert.match(text(view.tree), /Confirmed total: \.\.\./);
+  assert.match(view.statuses().join(' '), /Outgoing transaction awaiting confirmation/);
+  view.render({ pendingOutgoing: false, outgoingConfirmedHeight: 17562 });
+  await view.settle();
+  assert.equal(view.amount(), 'Spendable 0.000000000000 XMR');
+  assert.match(text(view.tree), /Locked: 0\.000000000000 XMR/);
+});
+
+test('a confirmed outgoing receipt keeps zero provisional until its block has been scanned', async (context) => {
+  const saved = { ...checkpoint, balanceAtomic: '0', lockedAtomic: '0' };
+  const view = harness({
+    load: async () => saved,
+    props: { outgoingConfirmedHeight: 17563 },
+    scan: async () => {
+      saved.scannedHeight = 17564;
+      return { ok: true, balanceAtomic: '0', lockedAtomic: '900000000000' };
+    },
+  });
+  context.after(() => view.unmount());
+  view.render();
+  await view.settle();
+  assert.equal(view.amount(), 'Spendable ...');
+  view.setTip(17564);
+  await view.poll();
+  assert.equal(view.amount(), 'Spendable 0.000000000000 XMR');
+  assert.match(text(view.tree), /Locked: 0\.900000000000 XMR/);
+  assert.doesNotMatch(view.statuses().join(' '), /Outgoing transaction awaiting confirmation/);
+});
+
+test('pending outgoing activity does not hide a nonzero verified balance', async (context) => {
+  const view = harness({ props: { pendingOutgoing: true } });
+  context.after(() => view.unmount());
+  view.render();
+  await view.settle();
+  assert.equal(view.amount(), 'Spendable 4.200000000000 XMR');
+});
+
 test('mount restores encrypted-vault checkpoint balance, verification time and height; unchanged tip never scans', async (context) => {
   const view = harness();
   context.after(() => view.unmount());

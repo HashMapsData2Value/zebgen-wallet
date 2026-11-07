@@ -10,7 +10,12 @@ import { resolveSwapWalletId } from './swapHandshakeVault';
 import { unlockMoneroWallet } from './moneroVault';
 import { verifyAgreementApplication, journalSignedAlgorandTransactions } from './swapRecordVault';
 import { agreementSponsorLogicSig } from './swapAgreementArtifact';
-import { assertSafeSigningRequest, checkAgreementTransaction } from './swapAgreementTransactions';
+import {
+  assertSafeSigningRequest,
+  checkAgreementTransaction,
+  assertAgreementEscrowFunding,
+  MAX_SIGNED_FEE_MICROALGOS,
+} from './swapAgreementTransactions';
 import { leakySign } from './leakySign';
 import { assertRoundDeadlines } from 'leakswap-utils/dist/swapTiming.js';
 
@@ -115,21 +120,47 @@ export async function settleLeakSwap(
       );
     }
     const escrow = await algod.accountInformation(algosdk.getApplicationAddress(appId)).do();
-    if (escrow.amount < BigInt(offer.algoAmount))
-      throw new Error('Escrow balance is below the authenticated ALGO amount.');
+    const asa = 'asset' in offer;
+    let needsOptIn = false;
+    let recipientReserve = 100000n;
+    if ('asset' in offer) {
+      const holding = escrow.assets?.find((asset) => asset.assetId === BigInt(offer.asset.id));
+      if (!holding || holding.isFrozen)
+        throw new Error('Escrow ASA holding is unavailable or frozen.');
+      if (claim) assertAgreementEscrowFunding(escrow, agreement);
+      const recipient = await algod
+        .accountInformation(sender)
+        .do()
+        .catch((error: unknown) => {
+          if (error && typeof error === 'object' && 'status' in error && error.status === 404)
+            return { amount: 0n, minBalance: 0n, assets: [] };
+          throw error;
+        });
+      const recipientHolding = recipient.assets?.find(
+        (asset) => asset.assetId === BigInt(offer.asset.id),
+      );
+      if (recipientHolding?.isFrozen) throw new Error('Recipient ASA holding is frozen.');
+      needsOptIn = !recipientHolding;
+      const minimum = recipient.minBalance > 100000n ? recipient.minBalance : 100000n;
+      recipientReserve = minimum + (needsOptIn ? 100000n : 0n) - recipient.amount;
+    } else assertAgreementEscrowFunding(escrow, agreement);
     const sponsor = agreementSponsorLogicSig(appId, agreement);
     const sponsorBalance = await algod.accountInformation(sponsor.address()).do();
     const minFee = suggestedParams.minFee;
     if (typeof minFee !== 'bigint' || minFee <= 0n)
       throw new Error('Network minimum transaction fee is unavailable.');
-    const fee = (claim ? 8n : 7n) * minFee;
-    if (sponsorBalance.amount < 100000n + fee) {
-      const shortfall = 100000n + fee - sponsorBalance.amount;
+    const fee = (asa ? 12n : claim ? 8n : 7n) * minFee;
+    if (asa && fee > MAX_SIGNED_FEE_MICROALGOS)
+      throw new Error(
+        'Network minimum fee exceeds the supported ASA settlement fee. No swap key was disclosed.',
+      );
+    if (sponsorBalance.amount < recipientReserve + fee) {
+      const shortfall = recipientReserve + fee - sponsorBalance.amount;
       throw new Error(
         `Settlement fee sponsor is underfunded by ${shortfall} microALGO. Top up sponsor ${sponsor.address().toString()} before retrying. No swap key was disclosed by this attempt.`,
       );
     }
-    if (!claim && minFee > 1000n)
+    if (!asa && !claim && minFee > 1000n)
       throw new Error('Network minimum fee exceeds the supported settlement fee.');
     const walletId = await resolveSwapWalletId(params.agreementDigest, secret);
     if (walletId === null) throw new Error('Swap key share is unavailable.');
@@ -145,23 +176,52 @@ export async function settleLeakSwap(
         closeRemainderTo: sender,
         suggestedParams: { ...suggestedParams, flatFee: true, fee: 0n },
       });
+      if ('asset' in offer) {
+        composer.addTransaction({ txn: sponsorPayment, signer: async () => [] });
+        if (needsOptIn)
+          composer.addTransaction({
+            txn: algosdk.makeAssetTransferTxnWithSuggestedParamsFromObject({
+              sender,
+              receiver: sender,
+              amount: 0n,
+              assetIndex: BigInt(offer.asset.id),
+              suggestedParams: { ...suggestedParams, flatFee: true, fee: 0n },
+            }),
+            signer: async () => [],
+          });
+      }
       composer.addMethodCall({
         appID: appId,
         sender,
         onComplete: algosdk.OnApplicationComplete.DeleteApplicationOC,
         method: algosdk.ABIMethod.fromSignature(
-          claim ? 'leakyClaim(byte[],pay)void' : 'leakyRefund(byte[],pay)void',
+          asa
+            ? claim
+              ? 'leakyClaim(byte[])void'
+              : 'leakyRefund(byte[])void'
+            : claim
+              ? 'leakyClaim(byte[],pay)void'
+              : 'leakyRefund(byte[],pay)void',
         ),
-        methodArgs: [signature, { txn: sponsorPayment, signer: async () => [] }],
-        appAccounts: claim ? [TREASURY] : undefined,
+        methodArgs: asa
+          ? [signature]
+          : [signature, { txn: sponsorPayment, signer: async () => [] }],
+        appAccounts: asa
+          ? [...new Set([TREASURY, offer.aliAlgoAddress])].filter((address) => address !== sender)
+          : claim
+            ? [TREASURY]
+            : undefined,
+        appForeignAssets: 'asset' in offer ? [BigInt(offer.asset.id)] : undefined,
         suggestedParams: { ...suggestedParams, flatFee: true, fee },
         signer: async () => [],
       });
       return composer.buildGroup().map((entry) => entry.txn);
     };
     const preview = buildGroup(new Uint8Array(64));
-    assertSafeSigningRequest(preview, [1]);
-    checkAgreementTransaction(preview[1], agreement, settings.monero.network);
+    const ownedIndexes = preview.slice(1).map((_, index) => index + 1);
+    assertSafeSigningRequest(preview, ownedIndexes, agreement);
+    for (const index of ownedIndexes)
+      checkAgreementTransaction(preview[index], agreement, settings.monero.network);
     await assertActive();
     const scalar = hexToBytes(material.privateSpendKey);
     let signature: Uint8Array;
@@ -172,9 +232,9 @@ export async function settleLeakSwap(
     }
     try {
       const group = buildGroup(signature);
-      const txId = group[1].txID();
-      const unsigned = algosdk.encodeUnsignedTransaction(group[1]);
-      await journalSignedAlgorandTransactions([unsigned], origin, secret);
+      const txId = group[group.length - 1].txID();
+      const unsigned = group.slice(1).map((txn) => algosdk.encodeUnsignedTransaction(txn));
+      await journalSignedAlgorandTransactions(unsigned, origin, secret);
       await assertActive();
       const sponsorBlob = algosdk.signLogicSigTransactionObject(group[0], sponsor).blob;
       const simulation = new algosdk.modelsv2.SimulateRequest({
@@ -182,7 +242,7 @@ export async function settleLeakSwap(
           new algosdk.modelsv2.SimulateRequestTransactionGroup({
             txns: [
               algosdk.decodeSignedTransaction(sponsorBlob),
-              new algosdk.SignedTransaction({ txn: group[1] }),
+              ...group.slice(1).map((txn) => new algosdk.SignedTransaction({ txn })),
             ],
           }),
         ],
@@ -217,10 +277,10 @@ export async function settleLeakSwap(
         );
       }
       await assertActive();
-      const signed = await signRawTransactions(secret, 0, [unsigned]);
+      const signed = await signRawTransactions(secret, 0, unsigned);
       await assertActive();
       try {
-        await algod.sendRawTransaction([sponsorBlob, signed[0]]).do();
+        await algod.sendRawTransaction([sponsorBlob, ...signed]).do();
         const confirmed = await algosdk.waitForConfirmation(algod, txId, 4);
         if (!confirmed.confirmedRound) throw new Error('Unconfirmed');
         return { txId, confirmedRound: confirmed.confirmedRound.toString() };

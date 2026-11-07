@@ -28,6 +28,8 @@ interface MoneroBalanceProps {
   walletId: number;
   lockSecret: string;
   restoreHeight?: number;
+  pendingOutgoing?: boolean;
+  outgoingConfirmedHeight?: number;
 }
 
 export default function MoneroBalance(props: MoneroBalanceProps) {
@@ -67,6 +69,12 @@ export default function MoneroBalance(props: MoneroBalanceProps) {
   const missing = unscannedSpans(spans, targetHeight ?? spans.at(-1)?.end ?? 0);
   const total =
     balance !== null && locked !== null ? (BigInt(balance) + BigInt(locked)).toString() : null;
+  const outgoingUnresolved =
+    props.pendingOutgoing ||
+    (props.outgoingConfirmedHeight !== undefined &&
+      (balanceHeight === undefined || balanceHeight < props.outgoingConfirmedHeight));
+  const pendingZero = (value: string | null) =>
+    outgoingUnresolved && value !== null && BigInt(value) === 0n;
   function missingBlockCount(coverage: ScanSpan[], tip: number) {
     return unscannedSpans(coverage, tip).reduce(
       (count, span) => count + Math.max(0, span.end - Math.max(span.start, Number(appliedHeight))),
@@ -285,7 +293,9 @@ export default function MoneroBalance(props: MoneroBalanceProps) {
             ? busy
               ? 'Checking balance...'
               : 'Balance not checked'
-            : `Spendable ${formatAtomic(balance, 12)} XMR`}
+            : pendingZero(balance)
+              ? 'Spendable ...'
+              : `Spendable ${formatAtomic(balance, 12)} XMR`}
         </span>
         {!scanSettingsOpen ? (
           <button
@@ -301,11 +311,24 @@ export default function MoneroBalance(props: MoneroBalanceProps) {
         ) : null}
       </div>
       {total !== null ? (
-        <p className="hint">Confirmed total: {formatAtomic(total, 12)} XMR</p>
+        <p className="hint">
+          Confirmed total: {pendingZero(total) ? '...' : `${formatAtomic(total, 12)} XMR`}
+        </p>
       ) : null}
       <p className="hint" aria-label="Locked Monero balance">
-        Locked: {locked === null ? 'Not checked' : `${formatAtomic(locked, 12)} XMR`}
+        Locked:{' '}
+        {locked === null
+          ? 'Not checked'
+          : pendingZero(locked)
+            ? '...'
+            : `${formatAtomic(locked, 12)} XMR`}
       </p>
+      {outgoingUnresolved ? (
+        <p className="hint" role="status">
+          Outgoing transaction awaiting confirmation or an updated balance scan. Pending change is
+          not yet included.
+        </p>
+      ) : null}
       {locked !== null && BigInt(locked) > 0n ? (
         unlocks?.length ? (
           <ul className="hint" aria-label="Monero unlock schedule">

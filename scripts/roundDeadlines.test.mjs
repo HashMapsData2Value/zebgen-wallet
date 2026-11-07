@@ -7,13 +7,13 @@ import {
   verifyHandshake,
   decodeHandshake,
   parseHandshakeLink,
-} from '../../leakswap-all/leakswap-protocol/leakswap-utils/src/swapHandshake.ts';
+} from 'leakswap-utils/dist/swapHandshake.js';
 import {
   assertRoundFundingTime,
   minutesToRounds,
   estimateRoundDuration,
   roundDeadlineRemaining,
-} from '../../leakswap-all/leakswap-protocol/leakswap-utils/src/swapTiming.ts';
+} from 'leakswap-utils/dist/swapTiming.js';
 
 const legacy = {
   offerId: 'ab'.repeat(16),

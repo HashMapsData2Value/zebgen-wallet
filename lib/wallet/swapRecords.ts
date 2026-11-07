@@ -1,5 +1,6 @@
 import { decryptSeed, encryptSeed } from './seedVault.ts';
 import { swapOrigin } from '../provider/swapOrigin.ts';
+import { requireCuratedAsset } from 'leakswap-utils/dist/algorandAssets.js';
 import {
   validateCombinedContext,
   type CombinedAddressContext,
@@ -10,6 +11,8 @@ export interface SwapRecord {
   origin?: string;
   settlement?: { kind: 'claim' | 'refund' | 'punish'; txId: string; confirmedRound: string };
   agreementDigest?: string;
+  contract?: 'asa';
+  asset?: { id: string; amount: string; decimals: number };
   version: 1;
   genesisHash: string;
   appId: string;
@@ -120,6 +123,28 @@ export function validateSwapRecord(value: unknown): asserts value is SwapRecord 
   )
     throw new Error('Invalid saved swap record.');
   validateCombinedContext(record.context, record.context);
+  if (record.contract !== undefined || record.asset !== undefined) {
+    const network =
+      record.genesisHash === 'wGHE2Pwdvd7S12BL5FaOP20EGYesN73ktiC1qzkkit8='
+        ? 'mainnet'
+        : record.genesisHash === 'SGO1GKSzyE7IEPItTxCByw9x8FmnrCDexi9/cOUJOiI='
+          ? 'testnet'
+          : null;
+    if (
+      record.contract !== 'asa' ||
+      !record.asset ||
+      !record.agreementDigest ||
+      !network ||
+      Object.keys(record.asset).sort().join(',') !== 'amount,decimals,id' ||
+      typeof record.asset.amount !== 'string' ||
+      !/^[1-9][0-9]{0,19}$/.test(record.asset.amount) ||
+      BigInt(record.asset.amount) > 0xffffffffffffffffn ||
+      record.context.network !== (network === 'mainnet' ? 'mainnet' : 'stagenet')
+    )
+      throw new Error('Invalid saved ASA swap terms.');
+    if (requireCuratedAsset(network, record.asset.id).decimals !== record.asset.decimals)
+      throw new Error('Invalid saved ASA precision.');
+  }
   if (record.origin !== undefined) swapOrigin(record.origin);
   if (
     record.settlement &&

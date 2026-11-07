@@ -96,14 +96,32 @@ export function validateProviderRequest(type: unknown, params: unknown): void {
   }
   if (type === 'createSwapInvite') {
     const input = params as Record<string, unknown> | null;
+    const isAsa = input?.contract === 'asa';
+    const asset = input?.asset as Record<string, unknown> | null | undefined;
     if (input && input.deadlineUnit !== 'round')
       throw new Error(
         'Legacy timestamp invitations are no longer supported for new swaps. Request round-based terms.',
       );
     if (
       !input ||
-      Object.keys(input).sort().join(',') !== 'algoAmount,deadlineUnit,t0,t1,xmrAmount' ||
-      ![input.algoAmount, input.xmrAmount].every(
+      typeof input !== 'object' ||
+      Array.isArray(input) ||
+      Object.keys(input).sort().join(',') !==
+        (isAsa
+          ? 'asset,contract,deadlineUnit,feePolicy,reservePolicy,t0,t1,xmrAmount'
+          : 'algoAmount,deadlineUnit,t0,t1,xmrAmount') ||
+      (isAsa &&
+        (!asset ||
+          typeof asset !== 'object' ||
+          Array.isArray(asset) ||
+          Object.keys(asset).sort().join(',') !== 'amount,decimals,id' ||
+          typeof asset.id !== 'string' ||
+          !/^[1-9][0-9]{0,19}$/.test(asset.id) ||
+          BigInt(asset.id) > 0xffffffffffffffffn ||
+          asset.decimals !== 6 ||
+          input.feePolicy !== 'asa-0.5%-if-eligible' ||
+          input.reservePolicy !== 'return-to-ali')) ||
+      ![isAsa ? asset?.amount : input.algoAmount, input.xmrAmount].every(
         (amount) =>
           typeof amount === 'string' &&
           /^[1-9][0-9]{0,19}$/.test(amount) &&

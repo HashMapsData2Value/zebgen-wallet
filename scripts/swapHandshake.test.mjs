@@ -377,6 +377,52 @@ test('real XHD data signatures verify only over the exact application-domain byt
   }
 });
 
+test('real wallet signer authenticates ASA offers and acceptances with distinct application domains', async () => {
+  const root = fromSeed(Buffer.alloc(64, 21));
+  try {
+    const wallet = new XHDWalletAPI();
+    const publicKey = await wallet.keyGen(root, KeyContext.Address, 0, 0);
+    const { algoAmount, ...base } = offer;
+    const asaOffer = {
+      ...base,
+      algoGenesisHash: 'SGO1GKSzyE7IEPItTxCByw9x8FmnrCDexi9/cOUJOiI=',
+      moneroNetwork: 'stagenet',
+      contract: 'asa',
+      asset: { id: '10458941', amount: '5000000', decimals: 6 },
+      feePolicy: 'asa-0.5%-if-eligible',
+      reservePolicy: 'return-to-ali',
+    };
+    const acceptance = {
+      contract: 'asa',
+      offerDigest: await offerDigest(asaOffer),
+      xinAlgoAddress: 'B'.repeat(58),
+      xinPublicSpendKey: '01'.repeat(32),
+      xinPrivateViewKey: '02'.repeat(32),
+    };
+    for (const [kind, payload, domain] of [
+      ['invite', asaOffer, 'LeakSwap/Offer/ASA'],
+      ['accept', acceptance, 'LeakSwap/Acceptance/ASA'],
+    ]) {
+      const signature = await signCanonicalSwapHandshake(root, { kind, payload });
+      const signed = { kind, payload, signature: Buffer.from(signature).toString('hex') };
+      const parsed = await parseHandshakeLink(
+        await buildHandshakeUrl('http://127.0.0.1:5188', signed),
+      );
+      await verifyHandshake(parsed, publicKey);
+      const bytes = handshakeSigningBytes(kind, payload);
+      assert.ok(new TextDecoder().decode(bytes).startsWith(`{"domain":"${domain}","payload":`));
+      const key = await crypto.subtle.importKey('raw', publicKey, 'Ed25519', false, ['verify']);
+      const wrongDomain = new TextEncoder().encode(
+        new TextDecoder().decode(bytes).replace(domain, domain.replace('/ASA', '/v1')),
+      );
+      assert.equal(await crypto.subtle.verify('Ed25519', key, signature, wrongDomain), false);
+      await assert.rejects(signCanonicalSwapHandshake(root, { kind, payload, domain: 'TX' }));
+    }
+  } finally {
+    root.fill(0);
+  }
+});
+
 test('manual handshake signer never invokes Ajv-backed signData and rejects arbitrary signing inputs', async () => {
   const root = fromSeed(Buffer.alloc(64, 9));
   const originalSignData = XHDWalletAPI.prototype.signData;

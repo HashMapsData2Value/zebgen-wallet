@@ -63,8 +63,9 @@ import { sanitizeBlockHeight, walletRestoreHeight } from '../../lib/monero/scanH
 import { recoverCombinedWallet } from '../../lib/wallet/combinedRecovery';
 import type { CombinedAddressContext } from '../../lib/wallet/combinedAddressContext';
 import AlgorandAddressCard from './AlgorandAddressCard';
+import AlgorandAssets from './AlgorandAssets';
 import MoneroAddressCard from './MoneroAddressCard';
-import MoneroActivity from './MoneroActivity';
+import MoneroActivity, { type MoneroOutgoingStatus } from './MoneroActivity';
 import MoneroKeyList from './MoneroKeyList';
 import NetworkSettingsPanel from './NetworkSettings';
 import RevealSeedPhrase from './RevealSeedPhrase';
@@ -134,6 +135,12 @@ function App({ variant = 'popup' }: AppProps) {
   const [combinedAddressFromPriv, setCombinedAddressFromPriv] = useState('');
   const [combinedAddressFromPublic, setCombinedAddressFromPublic] = useState('');
   const [networkSettings, setNetworkSettings] = useState<NetworkSettings | null>(null);
+  const [moneroOutgoing, setMoneroOutgoing] = useState<MoneroOutgoingStatus | null>(null);
+  const moneroActivityScope =
+    moneroMaterial && networkSettings
+      ? JSON.stringify([moneroMaterial.address, networkSettings.monero])
+      : null;
+  const activeOutgoing = moneroOutgoing?.scope === moneroActivityScope ? moneroOutgoing : null;
   const [algoWallets, setAlgoWallets] = useState<
     Awaited<ReturnType<typeof listAlgoWallets>>['wallets']
   >([]);
@@ -469,11 +476,20 @@ function App({ variant = 'popup' }: AppProps) {
       if (!sessionLockSecret || !networkSettings) {
         throw new Error('Wallet or network settings are not ready.');
       }
-      const material = await unlockMoneroWallet(
-        sessionLockSecret,
-        networkSettings.monero.networkType,
-        activeMoneroWalletId ?? undefined,
-      );
+      const state = await getMoneroWalletState();
+      const walletId = state.wallets.some((wallet) => wallet.id === activeMoneroWalletId)
+        ? activeMoneroWalletId
+        : state.activeWalletId;
+      const material =
+        walletId === null
+          ? null
+          : await unlockMoneroWallet(
+              sessionLockSecret,
+              networkSettings.monero.networkType,
+              walletId,
+            );
+      setMoneroWallets(state.wallets);
+      setActiveMoneroWalletId(walletId);
       setMoneroMaterial(material);
       setMoneroView(material ? 'wallet' : 'add');
       setMoneroSetupMode(null);
@@ -1054,6 +1070,16 @@ function App({ variant = 'popup' }: AppProps) {
                 onChangeNetwork={switchAlgorandNetwork}
                 onOpenSettings={() => setAlgorandView('settings')}
               />
+              {algoAddress && sessionLockSecret ? (
+                <AlgorandAssets
+                  key={JSON.stringify([algoAddress, networkSettings.algorand])}
+                  address={algoAddress}
+                  addressIndex={addressIndex}
+                  lockSecret={sessionLockSecret}
+                  network={networkSettings.algorand.network}
+                  endpoint={networkSettings.algorand.algod}
+                />
+              ) : null}
             </>
           ) : (
             <p className="hint">Loading network...</p>
@@ -1374,11 +1400,16 @@ function App({ variant = 'popup' }: AppProps) {
             <img className="chain-logo" src={moneroLogo} alt="" />
             Monero Address
           </h2>
-          {networkSettings && moneroMaterial ? (
+          {networkSettings &&
+          moneroMaterial &&
+          activeMoneroWalletId !== null &&
+          activeMoneroWalletIndex >= 0 ? (
             <MoneroAddressCard
               material={moneroMaterial}
-              walletId={activeMoneroWalletId!}
+              walletId={activeMoneroWalletId}
               lockSecret={sessionLockSecret!}
+              pendingOutgoing={activeOutgoing?.pending ?? true}
+              outgoingConfirmedHeight={activeOutgoing?.confirmedHeight}
               restoreHeight={walletRestoreHeight(
                 moneroWallets[activeMoneroWalletIndex],
                 networkSettings.monero.network,
@@ -1414,6 +1445,7 @@ function App({ variant = 'popup' }: AppProps) {
               address={moneroMaterial.address}
               config={networkSettings.monero}
               lockSecret={sessionLockSecret}
+              onStatusChange={setMoneroOutgoing}
             />
           ) : null}
           <div className="wallet-action-grid">

@@ -29,9 +29,14 @@ export function verifiedSwapSettlement(
     bytesToHex(call.appArgs[0] ?? new Uint8Array()) ===
     bytesToHex(algosdk.ABIMethod.fromSignature(method).getSelector());
   let kind: 'claim' | 'refund' | 'punish';
-  if (matches('leakyClaim(byte[],pay)void')) kind = 'claim';
-  else if (matches('leakyRefund(byte[],pay)void')) kind = 'refund';
-  else if (matches('punishRefund(pay)void') && call.appArgs.length === 1) kind = 'punish';
+  const paymentArg = record.contract === 'asa' ? '' : ',pay';
+  if (matches(`leakyClaim(byte[]${paymentArg})void`)) kind = 'claim';
+  else if (matches(`leakyRefund(byte[]${paymentArg})void`)) kind = 'refund';
+  else if (
+    matches(record.contract === 'asa' ? 'punishRefund()void' : 'punishRefund(pay)void') &&
+    call.appArgs.length === 1
+  )
+    kind = 'punish';
   else throw new Error('Unknown settlement method.');
   const sender = kind === 'claim' ? record.xinAddress : record.aliAddress;
   if (transaction.sender.toString() !== sender)
@@ -46,6 +51,7 @@ export function verifiedSwapSettlement(
         ? ownerPublicSpendKey
         : record.context.counterpartyPublicSpendKey,
       method: kind === 'claim' ? 'leakyClaim' : 'leakyRefund',
+      contract: record.contract,
     });
   }
   return { kind, txId, confirmedRound: round.toString() };

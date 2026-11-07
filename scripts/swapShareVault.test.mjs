@@ -205,6 +205,57 @@ function harness() {
   };
 }
 
+test('ASA invite and acceptance preserve authenticated beta terms and dedicated shares', async () => {
+  const current = harness();
+  current.network('mainnet');
+  current.genesis(
+    new Uint8Array(Buffer.from('wGHE2Pwdvd7S12BL5FaOP20EGYesN73ktiC1qzkkit8=', 'base64')),
+  );
+  const { algoAmount, ...common } = terms();
+  const asa = {
+    ...common,
+    contract: 'asa',
+    asset: { id: '31566704', amount: '123456789', decimals: 6 },
+    feePolicy: 'asa-0.5%-if-eligible',
+    reservePolicy: 'return-to-ali',
+  };
+  for (const invalid of [
+    { ...asa, feePolicy: 'none' },
+    { ...asa, reservePolicy: 'return-to-xin' },
+    { ...asa, algoAmount: '1000000' },
+    { ...asa, asset: { ...asa.asset, decimals: 5 } },
+    { ...asa, asset: { ...asa.asset, id: '10458941' } },
+    { ...asa, asset: { ...asa.asset, amount: '0' } },
+  ])
+    await assert.rejects(current.api.createSwapInvite(invalid, secret, 'https://app.leakswap.com'));
+  assert.equal(Object.keys(current.data).length, 0);
+  const invite = await current.api.createSwapInvite(asa, secret, 'https://app.leakswap.com');
+  assert.equal(invite.offer.payload.contract, 'asa');
+  assert.equal('version' in invite.offer.payload, false);
+  assert.equal(invite.offer.payload.asset.id, '31566704');
+  assert.match(invite.link, /v1\.invite\./);
+  current.select(1);
+  const accepted = await current.api.acceptSwapInvite(
+    invite.link,
+    secret,
+    undefined,
+    'https://app.leakswap.com',
+  );
+  assert.equal(accepted.acceptance.payload.contract, 'asa');
+  assert.equal('version' in accepted.acceptance.payload, false);
+  assert.match(accepted.link, /v1\.accept\./);
+  await agreement.verifySwapAgreement(
+    accepted,
+    current.accounts[0].addr.publicKey,
+    current.accounts[1].addr.publicKey,
+  );
+  current.select(0);
+  await current.api.confirmSwapAcceptance(accepted.link, secret);
+  const saved = await current.api.loadAcceptedSwap(invite.offerDigest, secret);
+  assert.equal(saved.offer.payload.asset.amount, '123456789');
+  assert.equal(current.metaWrites, 0);
+});
+
 const terms = () => {
   const now = 100000;
   return {

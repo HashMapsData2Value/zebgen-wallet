@@ -13,7 +13,7 @@ import {
   getMoneroKeyMaterialFromPrivateSpendKey,
 } from '../lib/wallet/moneroWallet.ts';
 
-function fixture(role = 'ali', ownRefund = false) {
+function fixture(role = 'ali', ownRefund = false, contract = 'algo') {
   const scalar = (value) => value.toString(16).padStart(2, '0') + '00'.repeat(31);
   const owner = getMoneroKeyMaterialFromPrivateSpendKey(scalar(3));
   const counterparty = getMoneroKeyMaterialFromPrivateSpendKey(scalar(5));
@@ -47,13 +47,18 @@ function fixture(role = 'ali', ownRefund = false) {
     sender: ownRefund ? algoAddress : otherAddress,
     appIndex: 42n,
     appArgs: [
-      algosdk.ABIMethod.fromSignature(`${method}(byte[],pay)void`).getSelector(),
+      algosdk.ABIMethod.fromSignature(
+        `${method}${contract === 'asa' ? '(byte[])void' : '(byte[],pay)void'}`,
+      ).getSelector(),
       new Uint8Array([0, 64, ...signature]),
     ],
     suggestedParams: { fee: 1000n, minFee: 1000n, firstValid: 1n, lastValid: 10n, genesisHash },
   });
   const record = {
     appId: '42',
+    ...(contract === 'asa'
+      ? { contract: 'asa', asset: { id: '10458941', amount: '123456789', decimals: 6 } }
+      : {}),
     genesisHash: Buffer.from(genesisHash).toString('base64'),
     role,
     algoAddress,
@@ -212,32 +217,52 @@ function fixture(role = 'ali', ownRefund = false) {
   };
 }
 
-test('Ali claim and Xin refund recover from history after deletion and reuse the saved wallet', async () => {
-  for (const role of ['ali', 'xin']) {
-    const vault = fixture(role);
-    const result = await vault.recover({ appId: '42' });
-    assert.equal(result.combinedAddress, vault.address);
-    assert.equal(result.settlementTxId, vault.txId);
-    assert.deepEqual(Object.keys(result).sort(), ['combinedAddress', 'settlementTxId', 'walletId']);
-    await vault.recover({ appId: '42', settlementTxId: vault.txId });
-    assert.equal(vault.state.saves, 1);
-  }
-});
+for (const contract of ['algo', 'asa']) {
+  test(`${contract} Ali claim and Xin refund recover from history after deletion and reuse the saved wallet`, async () => {
+    for (const role of ['ali', 'xin']) {
+      const vault = fixture(role, false, contract);
+      const result = await vault.recover({ appId: '42' });
+      assert.equal(result.combinedAddress, vault.address);
+      assert.equal(result.settlementTxId, vault.txId);
+      assert.deepEqual(Object.keys(result).sort(), [
+        'combinedAddress',
+        'settlementTxId',
+        'walletId',
+      ]);
+      await vault.recover({ appId: '42', settlementTxId: vault.txId });
+      assert.equal(vault.state.saves, 1);
+    }
+  });
 
-test('recovery uses the confirmed block when algod has pruned the settlement lookup', async () => {
-  for (const explicit of [false, true]) {
-    const vault = fixture();
-    vault.state.pendingMissing = true;
-    vault.state.network = 'testnet';
-    const result = await vault.recover({
-      appId: '42',
-      ...(explicit ? { settlementTxId: vault.txId } : {}),
-    });
-    assert.equal(result.combinedAddress, vault.address);
-    assert.equal(result.settlementTxId, vault.txId);
-    assert.equal(vault.state.blockReads, 1);
-    assert.equal(vault.state.evidence.confirmedRound, '4');
-  }
+  test(`${contract} recovery uses the confirmed block when algod has pruned the settlement lookup`, async () => {
+    for (const explicit of [false, true]) {
+      const vault = fixture('ali', false, contract);
+      vault.state.pendingMissing = true;
+      vault.state.network = 'testnet';
+      const result = await vault.recover({
+        appId: '42',
+        ...(explicit ? { settlementTxId: vault.txId } : {}),
+      });
+      assert.equal(result.combinedAddress, vault.address);
+      assert.equal(result.settlementTxId, vault.txId);
+      assert.equal(vault.state.blockReads, 1);
+      assert.equal(vault.state.evidence.confirmedRound, '4');
+    }
+  });
+}
+
+test('ASA historical recovery cannot use an ALGO record or a changed cached contract marker', async () => {
+  const vault = fixture('ali', false, 'asa');
+  await vault.recover({ appId: '42' });
+  assert.equal(vault.state.saves, 1);
+  delete vault.state.records[0].contract;
+  delete vault.state.records[0].asset;
+  await assert.rejects(vault.recover({ appId: '42' }));
+  assert.equal(vault.state.saves, 1);
+  vault.state.evidence = null;
+  vault.state.pendingMissing = true;
+  await assert.rejects(vault.recover({ appId: '42', settlementTxId: vault.txId }));
+  assert.equal(vault.state.saves, 1);
 });
 
 test('historical recovery rejects missing confirmation, wrong block network and missing transaction', async () => {

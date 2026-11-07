@@ -7,6 +7,8 @@ import {
   offerDigest,
   parseHandshakeLink,
   verifyHandshake,
+  isAsaOffer,
+  type AsaSwapOffer,
   type SignedOffer,
   type SignedAcceptance,
 } from 'leakswap-utils/dist/swapHandshake.js';
@@ -28,16 +30,21 @@ import { assertUsablePublicSpendKey } from './spendKeyValidation';
 import { assertSwapFundingTime } from './swapTimingPolicy';
 import { swapOrigin } from '../provider/swapOrigin.ts';
 
-export interface SwapInviteTerms {
+interface AlgoInviteTerms {
   algoAmount: string;
   xmrAmount: string;
   t0: number;
   t1: number;
   deadlineUnit: 'round';
 }
+export type SwapInviteTerms =
+  | AlgoInviteTerms
+  | (Omit<AlgoInviteTerms, 'algoAmount'> &
+      Pick<AsaSwapOffer, 'contract' | 'asset' | 'feePolicy' | 'reservePolicy'>);
 
 export function validateInviteTerms(value: unknown): asserts value is SwapInviteTerms {
   const terms = value as SwapInviteTerms | null;
+  const asset = terms && typeof terms === 'object' && 'asset' in terms ? terms.asset : undefined;
   if (terms && terms.deadlineUnit !== 'round')
     throw new Error(
       'Legacy timestamp invitations are no longer supported for new swaps. Request round-based terms.',
@@ -46,8 +53,26 @@ export function validateInviteTerms(value: unknown): asserts value is SwapInvite
     !terms ||
     typeof terms !== 'object' ||
     Array.isArray(terms) ||
-    Object.keys(terms).sort().join(',') !== 'algoAmount,deadlineUnit,t0,t1,xmrAmount' ||
-    ![terms.algoAmount, terms.xmrAmount].every(
+    Object.keys(terms).sort().join(',') !==
+      (asset
+        ? 'asset,contract,deadlineUnit,feePolicy,reservePolicy,t0,t1,xmrAmount'
+        : 'algoAmount,deadlineUnit,t0,t1,xmrAmount') ||
+    (asset &&
+      (!('contract' in terms) ||
+        terms.contract !== 'asa' ||
+        terms.feePolicy !== 'asa-0.5%-if-eligible' ||
+        terms.reservePolicy !== 'return-to-ali' ||
+        typeof asset !== 'object' ||
+        Array.isArray(asset) ||
+        Object.keys(asset).sort().join(',') !== 'amount,decimals,id' ||
+        typeof asset.id !== 'string' ||
+        !/^[1-9][0-9]{0,19}$/.test(asset.id) ||
+        BigInt(asset.id) > 0xffffffffffffffffn ||
+        asset.decimals !== 6)) ||
+    ![
+      asset ? asset.amount : 'algoAmount' in terms ? terms.algoAmount : undefined,
+      terms.xmrAmount,
+    ].every(
       (amount) =>
         typeof amount === 'string' &&
         /^[1-9][0-9]{0,19}$/.test(amount) &&
@@ -222,6 +247,7 @@ export async function acceptSwapInvite(
   );
   const material = await unlockSwapShare(walletId, secret, owner.settings.monero.network);
   const payload = {
+    ...(isAsaOffer(offer.payload) ? { contract: 'asa' as const } : {}),
     offerDigest: digest,
     xinAlgoAddress: owner.algoAddress,
     xinPublicSpendKey: material.publicSpendKey,

@@ -130,6 +130,10 @@ function harness() {
     },
     'leakswap-utils/dist/swapHandshake.js': {},
     './SwapFeeDisclosure': {},
+    './AssetLogo': compile(
+      readFileSync(new URL('../entrypoints/popup/AssetLogo.tsx', import.meta.url), 'utf8'),
+      {},
+    ),
     './ConnectDisclosure': {},
     './LeakSwapDeposit': {},
     './ScanApprovalProgress': {},

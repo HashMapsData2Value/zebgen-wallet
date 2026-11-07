@@ -53,6 +53,12 @@ import {
   type SignedOffer,
 } from 'leakswap-utils/dist/swapHandshake.js';
 import SwapFeeDisclosure from './SwapFeeDisclosure';
+import AssetLogo from './AssetLogo';
+import {
+  CURATED_ASSETS,
+  formatAssetAmount,
+  asaSettlementAmounts,
+} from 'leakswap-utils/dist/algorandAssets.js';
 import ConnectDisclosure from './ConnectDisclosure';
 import {
   activeConnectionAccounts,
@@ -383,7 +389,41 @@ function ExternalRequestApp({ requestId }: ExternalRequestAppProps) {
               if (!terms) return <p>{reviewError ?? 'Verifying invite...'}</p>;
               return (
                 <>
-                  <SwapFeeDisclosure grossMicroAlgos={BigInt(terms.algoAmount)} />
+                  {'asset' in terms ? (
+                    <>
+                      <dl>
+                        <dt>Asset</dt>
+                        <dd>
+                          <AssetLogo assetId={terms.asset.id} />
+                          {CURATED_ASSETS.find((asset) => asset.id === terms.asset.id)?.symbol ??
+                            'ASA'}{' '}
+                          (ID {terms.asset.id})
+                        </dd>
+                        <dt>Committed quantity</dt>
+                        <dd>
+                          {formatAssetAmount(BigInt(terms.asset.amount), terms.asset.decimals)}
+                        </dd>
+                        <dt>Claim fee (0.5%)</dt>
+                        <dd>
+                          {formatAssetAmount(
+                            asaSettlementAmounts(BigInt(terms.asset.amount), true).fee,
+                            terms.asset.decimals,
+                          )}{' '}
+                          in the same ASA
+                        </dd>
+                      </dl>
+                      <p>
+                        The fee is waived if the treasury cannot receive this ASA. Refunds have no
+                        ASA fee.
+                      </p>
+                      <p>
+                        Separate ALGO funding: 0.2 escrow reserve, returned to the asset holder, and
+                        0.32 for the fee sponsor.
+                      </p>
+                    </>
+                  ) : (
+                    <SwapFeeDisclosure grossMicroAlgos={BigInt(terms.algoAmount)} />
+                  )}
                   <dl>
                     <dt>XMR</dt>
                     <dd>
@@ -401,7 +441,7 @@ function ExternalRequestApp({ requestId }: ExternalRequestAppProps) {
                     </dd>
                     {reviewOffer ? (
                       <>
-                        <dt>ALGO holder</dt>
+                        <dt>{'asset' in reviewOffer.payload ? 'Asset holder' : 'ALGO holder'}</dt>
                         <dd title={reviewOffer.payload.aliAlgoAddress}>
                           {reviewOffer.payload.aliAlgoAddress.slice(0, 8)}...
                           {reviewOffer.payload.aliAlgoAddress.slice(-8)}

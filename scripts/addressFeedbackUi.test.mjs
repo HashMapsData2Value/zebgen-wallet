@@ -12,6 +12,7 @@ import * as validation from '../lib/wallet/addressValidation.ts';
 import { formatAtomic } from '../lib/wallet/formatAtomic.ts';
 import { base58xmr } from '@scure/base';
 import { keccak_256 } from '@noble/hashes/sha3.js';
+const assetUtils = createRequire(import.meta.url)('leakswap-utils/dist/algorandAssets.js');
 
 function render(component, props, recipient = '', states = {}) {
   const source = readFileSync(
@@ -31,6 +32,7 @@ function render(component, props, recipient = '', states = {}) {
     exports: api,
     require: (name) => {
       if (name === 'react/jsx-runtime') return jsx;
+      if (name === 'leakswap-utils/dist/algorandAssets.js') return assetUtils;
       if (name === 'react')
         return {
           ...react,
@@ -85,6 +87,84 @@ const props = (chain) =>
   chain === 'algorand'
     ? { chain, sender: algo, network: 'testnet' }
     : { chain, sender: xmr, config: { network: 'stagenet' } };
+
+const asaHoldings = [
+  {
+    id: '10458941',
+    amountAtomic: '0',
+    frozen: false,
+    metadata: { id: '10458941', symbol: 'USDC', name: 'USD Coin', decimals: 6, curated: true },
+  },
+  {
+    id: '12345',
+    amountAtomic: '123',
+    frozen: true,
+    metadata: {
+      id: '12345',
+      symbol: 'Arbitrary ASA',
+      name: 'An unverified asset',
+      decimals: 0,
+      curated: false,
+    },
+  },
+  {
+    id: '54321',
+    amountAtomic: '18446744073709551615',
+    frozen: false,
+    error: 'Asset metadata unavailable',
+  },
+];
+
+test('ASA list preserves zero/frozen/unverified holdings and only suggests assets on the selected network', () => {
+  const testnet = render('AlgorandAssets', { address: algo, network: 'testnet' }, '', {
+    0: asaHoldings,
+    2: true,
+  });
+  assert.match(testnet, /ID 10458941.*Curated/);
+  assert.match(testnet, /ID 12345.*Unverified asset.*Frozen/);
+  assert.match(testnet, /18446744073709551615 atomic units/);
+  assert.match(testnet, /disabled=""[^>]*aria-label="Send USDC"/);
+  assert.match(testnet, /disabled=""[^>]*aria-label="Send Arbitrary ASA"/);
+  assert.match(testnet, /option value="10458941"/);
+  assert.doesNotMatch(testnet, /option value="31566704"|GOLD\$|SILVER\$/);
+  const mainnet = render('AlgorandAssets', { address: algo, network: 'mainnet' }, '', {
+    0: [],
+    2: true,
+  });
+  for (const id of ['31566704', '246516580', '246519683'])
+    assert.match(mainnet, new RegExp(`option value="${id}"`));
+  assert.doesNotMatch(mainnet, /10458941/);
+});
+
+test('ASA review separates asset quantity, ALGO fees and the opt-in reserve', () => {
+  const asset = {
+    id: '10458941',
+    name: 'Testnet USD Coin',
+    symbol: 'USDC',
+    decimals: 6,
+    curated: true,
+  };
+  const html = render('TransactionBuilder', { ...props('algorand'), asset }, algo, {
+    1: '1',
+    5: true,
+    10: { amountAtomic: '1000000', feeAtomic: '1000', asset },
+  });
+  assert.match(html, /ID 10458941/);
+  assert.match(html, /1 USDC \+ 0.001 ALGO/);
+  assert.doesNotMatch(html, /1.001 USDC|0.001 USDC/);
+  const optIn = render('TransactionBuilder', { ...props('algorand'), asset, optIn: true }, algo, {
+    1: '0',
+    5: true,
+    10: {
+      amountAtomic: '0',
+      feeAtomic: '1000',
+      reserveMicroAlgos: '100000',
+      asset: { ...asset, optIn: true },
+    },
+  });
+  assert.match(optIn, /Additional minimum balance/);
+  assert.match(optIn, /0.1 ALGO/);
+});
 
 test('Monero send shows live scan activity during balance scans and transaction preparation', () => {
   for (const states of [{ 12: true }, { 6: true }]) {
@@ -200,7 +280,7 @@ test('unlocked wallet opens directly with one chain selector and no duplicate li
 test('Algorand and Monero use identical mnemonic setup actions', () => {
   const common = { 1: false, 2: true, 4: true };
   const algoSetup = render('App', {}, 'algorand', common);
-  const moneroSetup = render('App', {}, 'monero', { ...common, 25: 'add' });
+  const moneroSetup = render('App', {}, 'monero', { ...common, 26: 'add' });
   for (const html of [algoSetup, moneroSetup]) {
     assert.match(html, /class="choice-button"[^>]*>Generate mnemonic</);
     assert.match(html, /class="choice-button"[^>]*>Import mnemonic</);
@@ -208,7 +288,7 @@ test('Algorand and Monero use identical mnemonic setup actions', () => {
   }
   for (const [chain, states] of [
     ['algorand', { ...common, 8: 'existing' }],
-    ['monero', { ...common, 24: 'import', 25: 'add' }],
+    ['monero', { ...common, 25: 'import', 26: 'add' }],
   ]) {
     assert.match(render('App', {}, chain, states), />Encrypt and Save</);
   }
@@ -252,7 +332,9 @@ test('Chromium renders green and red focused outlines with no mobile overflow', 
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
-    const css = readFileSync(new URL('../entrypoints/popup/App.css', import.meta.url), 'utf8');
+    const css =
+      readFileSync(new URL('../entrypoints/popup/style.css', import.meta.url), 'utf8') +
+      readFileSync(new URL('../entrypoints/popup/App.css', import.meta.url), 'utf8');
     for (const [recipient, expected] of [
       [algo, 'rgb(34, 197, 94)'],
       ['invalid', 'rgb(239, 68, 68)'],
@@ -323,6 +405,26 @@ test('Chromium renders green and red focused outlines with no mobile overflow', 
         true,
       );
       await page.screenshot({ path: `/tmp/zebgen-navigation-${width}.png`, fullPage: true });
+    }
+    for (const width of [360, 390, 1100]) {
+      await page.setViewportSize({ width, height: 844 });
+      const assets = render('AlgorandAssets', { address: algo, network: 'testnet' }, '', {
+        0: asaHoldings,
+        2: true,
+      });
+      await page.setContent(
+        `<style>body{margin:0}*{box-sizing:border-box}${css}</style><main class="popup-root">${assets}</main>`,
+      );
+      assert.equal(await page.getByRole('region', { name: 'Algorand assets' }).isVisible(), true);
+      assert.equal(
+        await page.getByRole('button', { name: 'Send USDC', exact: true }).isDisabled(),
+        true,
+      );
+      assert.equal(
+        await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+        true,
+      );
+      await page.screenshot({ path: `/tmp/zebgen-asa-assets-${width}.png`, fullPage: true });
     }
   } finally {
     await browser.close();

@@ -25,6 +25,9 @@ import {
   checkAgreementEscrowPayment,
   checkAgreementSponsorPayment,
   assertSafeSigningRequest,
+  checkAgreementAssetTransfer,
+  agreementEscrowFunded,
+  assertAgreementEscrowFunding,
 } from './swapAgreementTransactions';
 import type { ZebgenSignAlgorandTransactionsParams } from '../provider/types';
 import { agreementSponsorAddress, assertAgreementPrograms } from './swapAgreementArtifact';
@@ -215,6 +218,9 @@ export async function saveVerifiedLeakSwap(
     context,
     deadlineUnit: 'round',
     createdRound: agreement.offer.payload.createdRound,
+    ...('asset' in agreement.offer.payload
+      ? { contract: 'asa' as const, asset: { ...agreement.offer.payload.asset } }
+      : {}),
   };
   if (params.agreementDigest) {
     if (agreement.offer.payload.algoGenesisHash !== genesisHash)
@@ -237,8 +243,7 @@ export async function saveVerifiedLeakSwap(
       const escrow = await algod
         .accountInformation(algosdk.getApplicationAddress(BigInt(params.appId)))
         .do();
-      if (escrow.amount < BigInt(agreement.offer.payload.algoAmount))
-        throw new Error('Escrow balance is below the authenticated ALGO amount.');
+      assertAgreementEscrowFunding(escrow, agreement);
     }
     record.agreementDigest = params.agreementDigest;
   }
@@ -254,6 +259,12 @@ const METHODS = [
   'leakyRefund(byte[],pay)void',
   'punishRefund(pay)void',
 ];
+const ASA_METHODS = [
+  'setReady(pay)void',
+  'leakyClaim(byte[])void',
+  'leakyRefund(byte[])void',
+  'punishRefund()void',
+];
 
 export async function verifyAgreementApplication(digest: string, appId: bigint, secret: string) {
   const agreement = await loadAcceptedSwap(digest, secret);
@@ -261,7 +272,7 @@ export async function verifyAgreementApplication(digest: string, appId: bigint, 
   assertRoundDeadlines(agreement.offer.payload);
   const app = await algod.getApplicationByID(appId).do();
   if (!app.params) throw new Error('Swap application is unavailable.');
-  assertAgreementPrograms(app.params.approvalProgram, app.params.clearStateProgram);
+  assertAgreementPrograms(app.params.approvalProgram, app.params.clearStateProgram, agreement);
   const globals = app.params?.globalState ?? [];
   const value = (name: string) => {
     const entry = globals.find((entry) => new TextDecoder().decode(entry.key) === name);
@@ -278,6 +289,16 @@ export async function verifyAgreementApplication(digest: string, appId: bigint, 
     xinPublicSpendKey: bytesToHex(value('xinXternalPK').bytes),
     t0: Number(value('t0').uint),
     t1: Number(value('t1').uint),
+    ...('asset' in agreement.offer.payload
+      ? {
+          contract: 'asa' as const,
+          asset: {
+            id: value('swapAsset').uint.toString(),
+            amount: value('quantity').uint.toString(),
+            decimals: agreement.offer.payload.asset.decimals,
+          },
+        }
+      : {}),
   });
   await reserveUse({ genesisHash, digest }, { appId: appId.toString() }, secret);
   return agreement;
@@ -289,7 +310,6 @@ export async function validateAgreementSigning(
   control?: MoneroFundingControl,
 ): Promise<void> {
   const txns = params.txns.map((bytes) => algosdk.decodeUnsignedTransaction(base64ToBytes(bytes)));
-  assertSafeSigningRequest(txns, params.indexesToSign);
   const records = await listSwapRecords(browser.storage.local, secret);
   const bindings = records.filter(
     (record) =>
@@ -298,7 +318,8 @@ export async function validateAgreementSigning(
         (txn) =>
           bytesToBase64(txn.genesisHash ?? new Uint8Array()) === record.genesisHash &&
           (txn.applicationCall?.appIndex === BigInt(record.appId) ||
-            txn.payment?.receiver.toString() === record.appAddress),
+            txn.payment?.receiver.toString() === record.appAddress ||
+            txn.assetTransfer?.receiver.toString() === record.appAddress),
       ),
   );
   const digests = new Set(bindings.map((record) => record.agreementDigest!));
@@ -308,9 +329,14 @@ export async function validateAgreementSigning(
   )
     throw new Error('Conflicting saved agreement binding.');
   const digest = params.agreementDigest ?? bindings[0]?.agreementDigest;
-  if (!digest) return;
+  if (!digest) {
+    assertSafeSigningRequest(txns, params.indexesToSign);
+    return;
+  }
   if ((params.addressIndex ?? 0) !== 0) throw new Error('Agreement signing requires account zero.');
   const agreement = await loadAcceptedSwap(digest, secret);
+  assertSafeSigningRequest(txns, params.indexesToSign, agreement);
+  const asa = 'asset' in agreement.offer.payload;
   const settings = await getNetworkSettings();
   for (const index of params.indexesToSign)
     checkAgreementTransaction(txns[index], agreement, settings.monero.network);
@@ -326,6 +352,7 @@ export async function validateAgreementSigning(
     assertAgreementPrograms(
       creates[0].applicationCall!.approvalProgram!,
       creates[0].applicationCall!.clearProgram!,
+      agreement,
     );
     const { algod } = await chain();
     assertSwapFundingTime(agreement.offer.payload, Number((await algod.status().do()).lastRound));
@@ -347,36 +374,85 @@ export async function validateAgreementSigning(
   const sponsor = agreementSponsorAddress(appId, agreement);
   const calls = txns.filter((txn) => txn.applicationCall);
   if (calls.length) {
+    const last = txns.length - 1;
+    const selector = bytesToHex(calls[0].applicationCall!.appArgs[0]);
     if (
-      txns.length !== 2 ||
+      asa &&
+      selector ===
+        bytesToHex(algosdk.ABIMethod.fromSignature('initializeEscrow(pay)void').getSelector())
+    ) {
+      if (
+        txns.length !== 2 ||
+        calls.length !== 1 ||
+        txns[1] !== calls[0] ||
+        calls[0].applicationCall!.appIndex !== appId ||
+        calls[0].applicationCall!.onComplete !== algosdk.OnApplicationComplete.NoOpOC ||
+        calls[0].sender.toString() !== agreement.offer.payload.aliAlgoAddress ||
+        params.indexesToSign.join(',') !== '0,1'
+      )
+        throw new Error('Unexpected ASA escrow initialization group.');
+      checkAgreementEscrowPayment(txns[0], agreement, appId);
+      assertSwapFundingTime(agreement.offer.payload, Number((await algod.status().do()).lastRound));
+      return;
+    }
+    const optIn = asa && txns.length === 3 ? txns[1].assetTransfer : undefined;
+    if (
+      (txns.length !== 2 && !(asa && txns.length === 3)) ||
       calls.length !== 1 ||
-      txns[1] !== calls[0] ||
+      txns[last] !== calls[0] ||
       calls[0].applicationCall!.appIndex !== appId ||
       txns[0].sender.toString() !== sponsor ||
       !txns[0].payment ||
       txns[0].rekeyTo ||
-      params.indexesToSign.length !== 1 ||
-      params.indexesToSign[0] !== 1
+      params.indexesToSign.join(',') !== (optIn ? '1,2' : last.toString())
     )
       throw new Error('Unexpected sponsored agreement group.');
-    const selector = bytesToHex(calls[0].applicationCall!.appArgs[0]);
     if (
-      !METHODS.some(
+      'asset' in agreement.offer.payload &&
+      txns.length === 3 &&
+      (!optIn ||
+        txns[1].sender.toString() !== calls[0].sender.toString() ||
+        optIn.receiver.toString() !== calls[0].sender.toString() ||
+        optIn.amount !== 0n ||
+        optIn.assetIndex !== BigInt(agreement.offer.payload.asset.id) ||
+        txns[1].fee !== 0n)
+    )
+      throw new Error('Unexpected ASA settlement opt-in.');
+    const methods = asa ? ASA_METHODS : METHODS;
+    if (
+      !methods.some(
         (method) => bytesToHex(algosdk.ABIMethod.fromSignature(method).getSelector()) === selector,
       )
     )
       throw new Error('Unexpected agreement method.');
     const ready =
-      selector === bytesToHex(algosdk.ABIMethod.fromSignature(METHODS[0]).getSelector());
+      selector === bytesToHex(algosdk.ABIMethod.fromSignature(methods[0]).getSelector());
     const claim =
-      selector === bytesToHex(algosdk.ABIMethod.fromSignature(METHODS[1]).getSelector());
+      selector === bytesToHex(algosdk.ABIMethod.fromSignature(methods[1]).getSelector());
     const leaky =
-      claim || selector === bytesToHex(algosdk.ABIMethod.fromSignature(METHODS[2]).getSelector());
+      claim || selector === bytesToHex(algosdk.ABIMethod.fromSignature(methods[2]).getSelector());
+    if (
+      asa &&
+      (calls[0].sender.toString() !==
+        (claim
+          ? agreement.acceptance.payload.xinAlgoAddress
+          : agreement.offer.payload.aliAlgoAddress) ||
+        calls[0].applicationCall!.onComplete !==
+          (ready
+            ? algosdk.OnApplicationComplete.NoOpOC
+            : algosdk.OnApplicationComplete.DeleteApplicationOC) ||
+        (ready && txns.length !== 2) ||
+        txns[0].fee !== 0n ||
+        txns[0].payment!.receiver.toString() !== calls[0].sender.toString() ||
+        txns[0].payment!.amount !== (ready ? 102000n : 0n) ||
+        txns[0].payment!.closeRemainderTo?.toString() !==
+          (ready ? undefined : calls[0].sender.toString()))
+    )
+      throw new Error('Unexpected ASA sponsor payment.');
     if (ready || claim) {
       const escrow = await algod.accountInformation(algosdk.getApplicationAddress(appId)).do();
       // Anyone can add ALGO to the escrow, and the contract pays out all of it, so only a shortfall blocks signing.
-      if (escrow.amount < BigInt(agreement.offer.payload.algoAmount))
-        throw new Error('Escrow balance is below the authenticated ALGO amount.');
+      assertAgreementEscrowFunding(escrow, agreement);
     }
     if (leaky)
       throw new Error(
@@ -422,12 +498,18 @@ export async function validateAgreementSigning(
         throw new Error('Readiness deadline has passed or the node round is invalid.');
     }
   } else {
-    if (txns.length !== 2 || txns.some((txn) => !txn.payment))
+    if (
+      txns.length !== 2 ||
+      (asa
+        ? !txns[0].assetTransfer || !txns[1].payment || params.indexesToSign.join(',') !== '0,1'
+        : txns.some((txn) => !txn.payment))
+    )
       throw new Error('Expected atomic escrow and sponsor funding.');
-    checkAgreementEscrowPayment(txns[0], agreement, appId);
+    if (asa) checkAgreementAssetTransfer(txns[0], agreement, appId);
+    else checkAgreementEscrowPayment(txns[0], agreement, appId);
     checkAgreementSponsorPayment(txns[1], agreement, sponsor);
     const escrow = await algod.accountInformation(algosdk.getApplicationAddress(appId)).do();
-    if (escrow.amount >= BigInt(agreement.offer.payload.algoAmount))
+    if (agreementEscrowFunded(escrow, agreement))
       throw new Error('Escrow is already funded. Check the chain before retrying.');
     const status = await algod.status().do();
     assertSwapFundingTime(agreement.offer.payload, Number(status.lastRound));
@@ -441,7 +523,8 @@ export async function listVerifiedLeakSwaps(
   const requestedOrigin = origin === undefined ? undefined : swapOrigin(origin);
   const { settings, genesisHash, algod } = await chain();
   const { algoAddress } = await deriveActiveSeedAlgoAddressAtIndex(secret, 0);
-  const walletId = (await getMoneroWalletState()).activeWalletId;
+  const moneroState = await getMoneroWalletState();
+  const walletId = moneroState.activeWalletId;
   const records = (await listSwapRecords(browser.storage.local, secret)).filter(
     (record) =>
       (requestedOrigin === undefined || swapOrigin(record.origin) === requestedOrigin) &&
@@ -474,11 +557,14 @@ export async function listVerifiedLeakSwaps(
         const txn = algosdk.decodeUnsignedTransaction(base64ToBytes(entry.unsignedTransaction));
         if (
           txn.applicationCall?.appIndex !== BigInt(record.appId) &&
-          txn.payment?.receiver.toString() !== record.appAddress
+          txn.payment?.receiver.toString() !== record.appAddress &&
+          txn.assetTransfer?.receiver.toString() !== record.appAddress
         )
           return [];
         const selector = txn.applicationCall?.appArgs[0];
-        const method = METHODS.find(
+        const method = (
+          record.contract === 'asa' ? [...ASA_METHODS, 'initializeEscrow(pay)void'] : METHODS
+        ).find(
           (signature) =>
             selector &&
             bytesToHex(algosdk.ABIMethod.fromSignature(signature).getSelector()) ===
@@ -532,6 +618,9 @@ export async function listVerifiedLeakSwaps(
       },
       combined,
       signedTransactions,
+      moneroRecovered: moneroState.wallets.some(
+        (wallet) => wallet.address === combined.combinedAddress,
+      ),
       ...(record.agreementDigest
         ? { agreement: await loadAcceptedSwap(record.agreementDigest, secret) }
         : {}),

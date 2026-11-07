@@ -15,7 +15,12 @@ import { ed25519 } from '@noble/curves/ed25519.js';
 import * as timingPolicy from '../lib/wallet/swapTimingPolicy.ts';
 import * as roundTiming from 'leakswap-utils/dist/swapTiming.js';
 import * as swapOrigins from '../lib/provider/swapOrigin.ts';
-import { artifactApi, canonical, programs } from './helpers/swapAgreementArtifact.mjs';
+import {
+  artifactApi,
+  canonical,
+  asaCanonical,
+  programs,
+} from './helpers/swapAgreementArtifact.mjs';
 
 const source = readFileSync(new URL('../lib/wallet/swapRecordVault.ts', import.meta.url), 'utf8');
 const compiled = ts.transpileModule(source, {
@@ -54,6 +59,147 @@ const agreement = {
   },
 };
 
+test('ASA signing binds initialization and atomic token/sponsor funding, including omitted digests', async () => {
+  const { algoAmount, ...common } = agreement.offer.payload;
+  const bound = {
+    ...agreement,
+    offer: {
+      payload: {
+        ...common,
+        contract: 'asa',
+        asset: { id: '10458941', amount: '123456789', decimals: 6 },
+      },
+    },
+  };
+  const appId = 123n;
+  const escrow = algosdk.getApplicationAddress(appId);
+  const current = harness(true, bound, programs(asaCanonical));
+  current.algod.accountInformation = () => ({
+    do: async () => ({
+      amount: 200000n,
+      assets: [{ assetId: 10458941n, amount: 0n, isFrozen: false }],
+    }),
+  });
+  const suggestedParams = {
+    fee: 1000n,
+    flatFee: true,
+    firstValid: 1n,
+    lastValid: 100n,
+    genesisHash,
+  };
+  const payment = (receiver, amount) =>
+    algosdk.makePaymentTxnWithSuggestedParamsFromObject({
+      sender: ali.addr,
+      receiver,
+      amount,
+      suggestedParams,
+    });
+  const transfer = (changes = {}) =>
+    algosdk.makeAssetTransferTxnWithSuggestedParamsFromObject({
+      sender: ali.addr,
+      receiver: escrow,
+      amount: 123456789n,
+      assetIndex: 10458941n,
+      suggestedParams,
+      ...changes,
+    });
+  const sign = (group, changes = {}) =>
+    current.api.validateAgreementSigning(
+      {
+        agreementDigest: digest,
+        agreementAppId: appId.toString(),
+        indexesToSign: [0, 1],
+        txns: group.map((txn) =>
+          Buffer.from(algosdk.encodeUnsignedTransaction(txn)).toString('base64'),
+        ),
+        ...changes,
+      },
+      'secret',
+    );
+  const initialize = (amount = 200000n) => {
+    const composer = new algosdk.AtomicTransactionComposer();
+    composer.addMethodCall({
+      appID: appId,
+      sender: ali.addr,
+      suggestedParams: { ...suggestedParams, fee: 2000n },
+      method: algosdk.ABIMethod.fromSignature('initializeEscrow(pay)void'),
+      methodArgs: [{ txn: payment(escrow, amount), signer: async () => [] }],
+      appForeignAssets: [10458941n],
+      signer: async () => [],
+    });
+    return composer.buildGroup().map((entry) => entry.txn);
+  };
+  await sign(initialize());
+  await assert.rejects(sign(initialize(199999n)), /reserve/);
+  await assert.rejects(sign(initialize(), { indexesToSign: [1] }), /initialization/);
+  await sign([transfer(), payment(xin.addr, 320000n)]);
+  for (const changes of [
+    { amount: 123456788n },
+    { amount: 123456790n },
+    { assetIndex: 31566704n },
+    { receiver: xin.addr },
+    { assetSender: xin.addr },
+    { closeRemainderTo: xin.addr },
+    { rekeyTo: xin.addr },
+  ])
+    await assert.rejects(sign([transfer(changes), payment(xin.addr, 320000n)]));
+  await assert.rejects(sign([transfer(), payment(xin.addr, 210000n)]), /sponsor funding/);
+  await assert.rejects(sign([transfer(), payment(escrow, 320000n)]), /sponsor funding/);
+  current.saved.push({
+    genesisHash: bound.offer.payload.algoGenesisHash,
+    appId: appId.toString(),
+    appAddress: escrow.toString(),
+    agreementDigest: digest,
+  });
+  await assert.rejects(
+    sign([transfer({ amount: 1n }), payment(xin.addr, 320000n)], { agreementDigest: undefined }),
+    /authenticated asset and quantity/,
+  );
+  current.algod.accountInformation = () => ({
+    do: async () => ({
+      amount: 200000n,
+      assets: [{ assetId: 10458941n, amount: 123456789n, isFrozen: false }],
+    }),
+  });
+  await assert.rejects(sign([transfer(), payment(xin.addr, 320000n)]), /already funded/);
+});
+
+test('ASA application verification rejects mismatched asset globals and ALGO bytecode', async () => {
+  const { algoAmount, ...common } = agreement.offer.payload;
+  const bound = {
+    ...agreement,
+    offer: {
+      payload: {
+        ...common,
+        contract: 'asa',
+        asset: { id: '10458941', amount: '123456789', decimals: 6 },
+      },
+    },
+  };
+  const current = harness(true, bound, programs(asaCanonical));
+  await current.api.verifyAgreementApplication(digest, 123n, 'secret');
+  const application = await current.algod.getApplicationByID(123n).do();
+  for (const field of ['swapAsset', 'quantity']) {
+    const changed = structuredClone(application);
+    changed.params.globalState.find(
+      (entry) => new TextDecoder().decode(entry.key) === field,
+    ).value.uint += 1n;
+    current.algod.getApplicationByID = () => ({ do: async () => changed });
+    await assert.rejects(
+      current.api.verifyAgreementApplication(digest, 123n, 'secret'),
+      /authenticated asset terms/,
+    );
+  }
+  await assert.rejects(
+    harness(true, bound, programs(canonical)).api.verifyAgreementApplication(
+      digest,
+      123n,
+      'secret',
+    ),
+    /supported LeakSwap protocol/,
+  );
+});
+
 function deployment(fee = 1000n) {
   const composer = new algosdk.AtomicTransactionComposer();
   composer.addMethodCall({
@@ -88,7 +234,13 @@ function deployment(fee = 1000n) {
   return composer.buildGroup()[0].txn;
 }
 
-function harness(locksAvailable = true, fixtureAgreement = agreement, onChainPrograms = null) {
+function harness(
+  locksAvailable = true,
+  fixtureAgreement = agreement,
+  onChainPrograms = null,
+  wallets = [],
+  moneroSelection = { activeWalletId: 1 },
+) {
   const data = new Map();
   const scanHeights = [];
   const saved = [];
@@ -107,6 +259,13 @@ function harness(locksAvailable = true, fixtureAgreement = agreement, onChainPro
     ['xinXternalPK', { bytes: new Uint8Array(32).fill(3) }],
     ['t0', { uint: BigInt(deadline) }],
     ['t1', { uint: BigInt(deadline + 7200) }],
+    ...('asset' in fixtureAgreement.offer.payload
+      ? [
+          ['swapAsset', { uint: BigInt(fixtureAgreement.offer.payload.asset.id) }],
+          ['quantity', { uint: BigInt(fixtureAgreement.offer.payload.asset.amount) }],
+          ['initialized', { uint: 1n }],
+        ]
+      : []),
   ].map(([key, value]) => ({ key: new TextEncoder().encode(key), value }));
   const algod = {
     status: () => ({ do: async () => ({ lastRound: 1n }) }),
@@ -140,7 +299,7 @@ function harness(locksAvailable = true, fixtureAgreement = agreement, onChainPro
       deriveActiveSeedAlgoAddressAtIndex: async () => ({ algoAddress: ali.addr.toString() }),
     },
     './moneroVault': {
-      getMoneroWalletState: async () => ({ activeWalletId: 1 }),
+      getMoneroWalletState: async () => ({ ...moneroSelection, wallets }),
       saveMoneroCombinedContext: async () => {},
       loadMoneroCombinedContext: async () => ({
         walletId: 1,
@@ -266,73 +425,80 @@ function harness(locksAvailable = true, fixtureAgreement = agreement, onChainPro
   };
 }
 
-test('confirmed journal settlement is restored and saved without consulting the deleted app', async () => {
-  const vault = harness();
-  const scalar = new Uint8Array(32);
-  scalar[0] = 7;
-  const publicKey = bytesToHex(ed25519.Point.BASE.multiply(7n).toBytes());
-  const transaction = algosdk.makeApplicationDeleteTxnFromObject({
-    sender: ali.addr,
-    appIndex: 42n,
-    appArgs: [
-      algosdk.ABIMethod.fromSignature('leakyRefund(byte[],pay)void').getSelector(),
-      new Uint8Array([0, 64, ...leakySign(algosdk.getApplicationAddress(42n).publicKey, scalar)]),
-    ],
-    suggestedParams: { fee: 1000n, minFee: 1000n, firstValid: 1n, lastValid: 10n, genesisHash },
-  });
-  const record = {
-    version: 1,
-    agreementDigest: digest,
-    appId: '42',
-    genesisHash: Buffer.from(genesisHash).toString('base64'),
-    role: 'ali',
-    algoAddress: ali.addr.toString(),
-    aliAddress: ali.addr.toString(),
-    xinAddress: xin.addr.toString(),
-    context: {
-      walletId: 1,
-      network: 'regtest',
-      combinedAddress: 'mock-combined',
-      counterpartyPublicSpendKey: publicKey,
-    },
-  };
-  vault.saved.push(record);
-  vault.setWallet({ publicSpendKey: publicKey });
-  vault.setJournal([
-    {
-      genesisHash: record.genesisHash,
-      sender: record.algoAddress,
-      txId: transaction.txID(),
-      unsignedTransaction: Buffer.from(algosdk.encodeUnsignedTransaction(transaction)).toString(
-        'base64',
-      ),
-    },
-  ]);
-  vault.algod.getApplicationByID = () => {
-    throw new Error('Deleted app must not be queried');
-  };
-  let confirmedRound = 0n;
-  vault.algod.pendingTransactionInformation = () => ({
-    do: async () => ({ txn: { txn: transaction }, confirmedRound }),
-  });
-  assert.equal((await vault.api.listVerifiedLeakSwaps('secret')).swaps[0].settlement, undefined);
-  confirmedRound = 5n;
-  assert.equal(
-    (await vault.api.listVerifiedLeakSwaps('secret')).swaps[0].settlement.kind,
-    'refund',
-  );
-  assert.equal(vault.saved[0].settlement.confirmedRound, '5');
-  await vault.api.saveVerifiedLeakSwap(
-    {
-      appId: '42',
+for (const contract of ['algo', 'asa']) {
+  test(`${contract} confirmed journal settlement is restored and saved without consulting the deleted app`, async () => {
+    const vault = harness();
+    const scalar = new Uint8Array(32);
+    scalar[0] = 7;
+    const publicKey = bytesToHex(ed25519.Point.BASE.multiply(7n).toBytes());
+    const transaction = algosdk.makeApplicationDeleteTxnFromObject({
+      sender: ali.addr,
+      appIndex: 42n,
+      appArgs: [
+        algosdk.ABIMethod.fromSignature(
+          contract === 'asa' ? 'leakyRefund(byte[])void' : 'leakyRefund(byte[],pay)void',
+        ).getSelector(),
+        new Uint8Array([0, 64, ...leakySign(algosdk.getApplicationAddress(42n).publicKey, scalar)]),
+      ],
+      suggestedParams: { fee: 1000n, minFee: 1000n, firstValid: 1n, lastValid: 10n, genesisHash },
+    });
+    const record = {
+      version: 1,
+      ...(contract === 'asa'
+        ? { contract: 'asa', asset: { id: '10458941', amount: '123456789', decimals: 6 } }
+        : {}),
       agreementDigest: digest,
-      combinedAddress: 'mock-combined',
-      settlementTxId: transaction.txID(),
-    },
-    'secret',
-  );
-  assert.equal(vault.saved.at(-1).settlement.txId, transaction.txID());
-});
+      appId: '42',
+      genesisHash: Buffer.from(genesisHash).toString('base64'),
+      role: 'ali',
+      algoAddress: ali.addr.toString(),
+      aliAddress: ali.addr.toString(),
+      xinAddress: xin.addr.toString(),
+      context: {
+        walletId: 1,
+        network: 'regtest',
+        combinedAddress: 'mock-combined',
+        counterpartyPublicSpendKey: publicKey,
+      },
+    };
+    vault.saved.push(record);
+    vault.setWallet({ publicSpendKey: publicKey });
+    vault.setJournal([
+      {
+        genesisHash: record.genesisHash,
+        sender: record.algoAddress,
+        txId: transaction.txID(),
+        unsignedTransaction: Buffer.from(algosdk.encodeUnsignedTransaction(transaction)).toString(
+          'base64',
+        ),
+      },
+    ]);
+    vault.algod.getApplicationByID = () => {
+      throw new Error('Deleted app must not be queried');
+    };
+    let confirmedRound = 0n;
+    vault.algod.pendingTransactionInformation = () => ({
+      do: async () => ({ txn: { txn: transaction }, confirmedRound }),
+    });
+    assert.equal((await vault.api.listVerifiedLeakSwaps('secret')).swaps[0].settlement, undefined);
+    confirmedRound = 5n;
+    assert.equal(
+      (await vault.api.listVerifiedLeakSwaps('secret')).swaps[0].settlement.kind,
+      'refund',
+    );
+    assert.equal(vault.saved[0].settlement.confirmedRound, '5');
+    await vault.api.saveVerifiedLeakSwap(
+      {
+        appId: '42',
+        agreementDigest: digest,
+        combinedAddress: 'mock-combined',
+        settlementTxId: transaction.txID(),
+      },
+      'secret',
+    );
+    assert.equal(vault.saved.at(-1).settlement.txId, transaction.txID());
+  });
+}
 
 test('Set Ready scans from the signed height, with a genesis fallback for legacy offers', async () => {
   for (const height of [15227, undefined]) {
@@ -676,7 +842,8 @@ test('atomic ALGO funding enforces the node round boundary and fails closed on m
 });
 
 test('completed and legacy saved swaps still list without application queries or reservation checks', async () => {
-  const vault = harness();
+  const wallets = [{ id: 2, address: 'another-wallet' }];
+  const vault = harness(true, agreement, null, wallets);
   await vault.api.saveVerifiedLeakSwap(
     { appId: '123', agreementDigest: digest, combinedAddress: 'mock-combined' },
     'secret',
@@ -690,6 +857,9 @@ test('completed and legacy saved swaps still list without application queries or
   assert.equal(listed.swaps.length, 2);
   assert.equal(listed.swaps[0].appId, '123');
   assert.equal(listed.swaps[1].appId, '124');
+  assert.equal(listed.swaps[0].moneroRecovered, false);
+  wallets.push({ id: 3, address: 'mock-combined' });
+  assert.equal((await vault.api.listVerifiedLeakSwaps('secret')).swaps[0].moneroRecovered, true);
 });
 
 test('website listings isolate origins, legacy records belong to production, and internal access retains all swaps', async () => {
@@ -754,6 +924,28 @@ test('invalid deployment selection cannot reserve and generic digest-less signin
   await vault.sign(deployment());
   await vault.sign(deployment(2000n), { agreementDigest: undefined });
   assert.equal(vault.data.size, 1);
+});
+
+test('a swap started without Monero remains resumable after its recovered wallet is saved and selected', async () => {
+  const wallets = [];
+  const selection = { activeWalletId: null };
+  const vault = harness(true, agreement, null, wallets, selection);
+  vault.useShare();
+  await vault.api.saveVerifiedLeakSwap(
+    { appId: '123', agreementDigest: digest, combinedAddress: 'mock-combined' },
+    'secret',
+  );
+  assert.equal(vault.saved[0].context.walletId, -41);
+  const [before] = (await vault.api.listVerifiedLeakSwaps('secret')).swaps;
+  assert.equal(before.moneroRecovered, false);
+  wallets.push({ id: 7, address: 'mock-combined' });
+  for (const activeWalletId of [null, 7]) {
+    selection.activeWalletId = activeWalletId;
+    const [resumed] = (await vault.api.listVerifiedLeakSwaps('secret')).swaps;
+    assert.equal(resumed.appId, '123');
+    assert.equal(resumed.moneroRecovered, true);
+    assert.equal(resumed.combined.combinedAddress, 'mock-combined');
+  }
 });
 
 test('share-bound save, list and Set Ready use the share even while the normal wallet stays active', async () => {
@@ -893,6 +1085,84 @@ test('punish refund does not publish a key share and is not simulated', async ()
   await run(sponsoredGroup('punishRefund(pay)void'));
   assert.equal(requests.length, 0);
 });
+
+for (const optIn of [false, true]) {
+  test(`ASA punish refund authorizes only the bound sponsored group; re-opt-in=${optIn}`, async () => {
+    const bound = structuredClone(agreement);
+    delete bound.offer.payload.algoAmount;
+    Object.assign(bound.offer.payload, {
+      contract: 'asa',
+      asset: { id: '10458941', amount: '123456789', decimals: 6 },
+    });
+    const vault = harness(true, bound, programs(asaCanonical));
+    vault.algod.status = () => ({
+      do: async () => ({ lastRound: BigInt(bound.offer.payload.t1) }),
+    });
+    vault.setScanner(async () => {
+      throw new Error('Punish must not scan Monero funding');
+    });
+    vault.algod.simulateTransactions = () => {
+      throw new Error('Punish must not simulate a revealing signature');
+    };
+    const suggestedParams = {
+      flatFee: true,
+      fee: 0n,
+      firstValid: 1n,
+      lastValid: 100n,
+      genesisHash,
+    };
+    const group = [
+      algosdk.makePaymentTxnWithSuggestedParamsFromObject({
+        sender: xin.addr,
+        receiver: ali.addr,
+        amount: 0n,
+        closeRemainderTo: ali.addr,
+        suggestedParams,
+      }),
+      ...(optIn
+        ? [
+            algosdk.makeAssetTransferTxnWithSuggestedParamsFromObject({
+              sender: ali.addr,
+              receiver: ali.addr,
+              amount: 0n,
+              assetIndex: 10458941n,
+              suggestedParams,
+            }),
+          ]
+        : []),
+      algosdk.makeApplicationDeleteTxnFromObject({
+        sender: ali.addr,
+        appIndex: 123n,
+        appArgs: [algosdk.ABIMethod.fromSignature('punishRefund()void').getSelector()],
+        foreignAssets: [10458941n],
+        suggestedParams: { ...suggestedParams, fee: 12000n },
+      }),
+    ];
+    algosdk.assignGroupID(group);
+    const params = {
+      agreementDigest: digest,
+      agreementAppId: '123',
+      indexesToSign: optIn ? [1, 2] : [1],
+      txns: group.map((txn) =>
+        Buffer.from(algosdk.encodeUnsignedTransaction(txn)).toString('base64'),
+      ),
+    };
+    await vault.api.validateAgreementSigning(params, 'secret');
+    assert.equal(vault.scanHeights.length, 0);
+    assert.equal(group.at(-1).applicationCall.appArgs.length, 1);
+    await assert.rejects(
+      vault.api.validateAgreementSigning(
+        { ...params, indexesToSign: [0, ...params.indexesToSign] },
+        'secret',
+      ),
+    );
+    if (optIn)
+      await assert.rejects(
+        vault.api.validateAgreementSigning({ ...params, indexesToSign: [2] }, 'secret'),
+        /sponsored agreement group/,
+      );
+  });
+}
 
 function agreementWithUnit(unit) {
   const copy = structuredClone(agreement);

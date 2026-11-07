@@ -128,9 +128,12 @@ export async function getMoneroWalletState(): Promise<MoneroWalletState> {
           },
         ],
   );
-  const activeWalletId = wallets.some((wallet) => wallet.id === meta?.activeMoneroKeyId)
-    ? (meta?.activeMoneroKeyId ?? null)
-    : (wallets[0]?.id ?? null);
+  const activeWalletId =
+    meta?.activeMoneroKeyId === null
+      ? null
+      : wallets.some((wallet) => wallet.id === meta?.activeMoneroKeyId)
+        ? (meta?.activeMoneroKeyId ?? null)
+        : (wallets[0]?.id ?? null);
 
   return {
     wallets,

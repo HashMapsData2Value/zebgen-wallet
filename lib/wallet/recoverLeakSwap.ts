@@ -73,6 +73,7 @@ export async function recoverLeakSwap(
     genesisHash: base64ToBytes(record.genesisHash),
     sender: record.role === 'ali' ? record.xinAddress : record.aliAddress,
     publicSpendKey: context.counterpartyPublicSpendKey,
+    contract: record.contract,
     method,
   };
   let found: ({ scalar: string } & SettlementEvidence) | undefined;

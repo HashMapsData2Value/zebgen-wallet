@@ -6,6 +6,7 @@ import ts from 'typescript';
 import * as jsx from 'react/jsx-runtime';
 import * as timingPolicy from '../lib/wallet/swapTimingPolicy.ts';
 import { walletRestoreHeight } from '../lib/monero/scanHeight.ts';
+import * as transactions from '../lib/wallet/swapAgreementTransactions.ts';
 
 function load(path, dependencies = {}, globals = {}) {
   const api = {};
@@ -31,7 +32,6 @@ function load(path, dependencies = {}, globals = {}) {
   return api;
 }
 const validation = load('../lib/provider/fundingValidation.ts');
-const transactions = { SPONSOR_FUNDING_MICROALGOS: 209000n };
 const params = { agreementDigest: 'ab'.repeat(32), appId: '42' };
 
 test('deposit payload accepts only an authenticated identity, never page-selected payment fields', () => {
@@ -76,7 +76,7 @@ function vault() {
     walletId: 7,
     ready: 0n,
     balance: 5000000n,
-    sponsorBalance: 209000n,
+    sponsorBalance: 210000n,
     round: 100,
     verifyFailure: false,
     programs: true,
@@ -108,9 +108,14 @@ function vault() {
                 aliXternalPK: 'ali-spend',
                 xinXternalPK: 'xin-spend',
               }).map(([key, bytes]) => ({ key: new TextEncoder().encode(key), value: { bytes } })),
-              ...Object.entries({ t0: offer.t0, t1: offer.t1, aliReady: state.ready }).map(
-                ([key, uint]) => ({ key: new TextEncoder().encode(key), value: { uint } }),
-              ),
+              ...Object.entries({
+                t0: offer.t0,
+                t1: offer.t1,
+                aliReady: state.ready,
+                ...('asset' in offer
+                  ? { swapAsset: BigInt(offer.asset.id), quantity: BigInt(offer.asset.amount) }
+                  : {}),
+              }).map(([key, uint]) => ({ key: new TextEncoder().encode(key), value: { uint } })),
             ],
           },
         }),
@@ -118,7 +123,10 @@ function vault() {
     }
     accountInformation(address) {
       return {
-        do: async () => ({ amount: address === 'sponsor' ? state.sponsorBalance : state.balance }),
+        do: async () => ({
+          amount: address === 'sponsor' ? state.sponsorBalance : state.balance,
+          assets: state.assets,
+        }),
       };
     }
     status() {
@@ -248,6 +256,35 @@ for (const [name, change] of [
     Object.assign(fixture.state, change);
     await assert.rejects(fixture.api.resolveLeakSwapDeposit(params, 'pin'));
   });
+
+test('ASA deposit requires authenticated unfrozen tokens and the full ASA sponsor reserve', async () => {
+  const fixture = vault();
+  delete fixture.offer.algoAmount;
+  Object.assign(fixture.offer, {
+    contract: 'asa',
+    asset: { id: '10458941', amount: '123456789', decimals: 6 },
+  });
+  fixture.state.balance = 200000n;
+  fixture.state.sponsorBalance = 320000n;
+  fixture.state.assets = [{ assetId: 10458941n, amount: 123456789n, isFrozen: false }];
+  assert.equal(
+    (await fixture.api.resolveLeakSwapDeposit(params, 'pin')).amountAtomic,
+    fixture.offer.xmrAmount,
+  );
+  for (const assets of [
+    [],
+    [{ ...fixture.state.assets[0], amount: 123456788n }],
+    [{ ...fixture.state.assets[0], assetId: 31566704n }],
+    [{ ...fixture.state.assets[0], isFrozen: true }],
+  ]) {
+    const saved = fixture.state.assets;
+    fixture.state.assets = assets;
+    await assert.rejects(fixture.api.resolveLeakSwapDeposit(params, 'pin'), /ASA/);
+    fixture.state.assets = saved;
+  }
+  fixture.state.sponsorBalance = 319999n;
+  await assert.rejects(fixture.api.resolveLeakSwapDeposit(params, 'pin'), /sponsor account/);
+});
 
 test('deposit still works when someone adds extra ALGO to the escrow', async () => {
   const fixture = vault();

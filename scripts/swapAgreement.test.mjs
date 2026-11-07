@@ -5,6 +5,11 @@ import {
   checkAgreementTransaction,
   checkAgreementEscrowPayment,
   checkAgreementSponsorPayment,
+  checkAgreementAssetTransfer,
+  assertSafeSigningRequest,
+  agreementEscrowFunded,
+  assertAgreementEscrowFunding,
+  agreementSponsorFunding,
 } from '../lib/wallet/swapAgreementTransactions.ts';
 import { assertAgreementState, assertAgreementFunding } from 'leakswap-utils/dist/swapAgreement.js';
 
@@ -77,6 +82,107 @@ test('agreement requires exact ALGO amount, not a maximum or minimum', () => {
   assert.doesNotThrow(() => assertAgreementFunding(agreement, 10000000n));
   for (const amount of [0n, 9999999n, 10000001n])
     assert.throws(() => assertAgreementFunding(agreement, amount), /authenticated amount/);
+});
+
+test('ASA funding binds exact token units independently of ALGO reserves and sponsor funds', () => {
+  const ali = algosdk.generateAccount();
+  const sponsor = algosdk.generateAccount();
+  const bound = {
+    ...agreement,
+    offer: {
+      payload: {
+        ...agreement.offer.payload,
+        algoAmount: undefined,
+        contract: 'asa',
+        aliAlgoAddress: ali.addr.toString(),
+        asset: { id: '10458941', amount: '123456789', decimals: 6 },
+      },
+    },
+  };
+  const suggestedParams = { fee: 1000n, flatFee: true, firstValid: 1n, lastValid: 100n };
+  const transfer = (changes = {}) =>
+    algosdk.makeAssetTransferTxnWithSuggestedParamsFromObject({
+      sender: ali.addr,
+      receiver: algosdk.getApplicationAddress(123n),
+      assetIndex: 10458941n,
+      amount: 123456789n,
+      suggestedParams,
+      ...changes,
+    });
+  assert.doesNotThrow(() => checkAgreementAssetTransfer(transfer(), bound, 123n));
+  assert.throws(() => assertSafeSigningRequest([transfer()], [0]), /Only payment/);
+  assert.doesNotThrow(() => assertSafeSigningRequest([transfer()], [0], bound));
+  for (const changes of [
+    { amount: 0n },
+    { amount: 123456788n },
+    { amount: 123456790n },
+    { assetIndex: 31566704n },
+    { sender: sponsor.addr },
+    { receiver: sponsor.addr },
+    { closeRemainderTo: sponsor.addr },
+    { assetSender: sponsor.addr },
+    { rekeyTo: sponsor.addr },
+  ])
+    assert.throws(() => checkAgreementAssetTransfer(transfer(changes), bound, 123n));
+  for (const changes of [
+    { assetIndex: 31566704n },
+    { closeRemainderTo: sponsor.addr },
+    { assetSender: sponsor.addr },
+    { rekeyTo: sponsor.addr },
+  ])
+    assert.throws(() => assertSafeSigningRequest([transfer(changes)], [0], bound));
+  assert.equal(agreementSponsorFunding(bound), 320000n);
+  const payment = (receiver, amount) =>
+    algosdk.makePaymentTxnWithSuggestedParamsFromObject({
+      sender: ali.addr,
+      receiver,
+      amount,
+      suggestedParams,
+    });
+  assert.doesNotThrow(() =>
+    checkAgreementSponsorPayment(payment(sponsor.addr, 320000n), bound, sponsor.addr.toString()),
+  );
+  assert.throws(() =>
+    checkAgreementSponsorPayment(payment(sponsor.addr, 210000n), bound, sponsor.addr.toString()),
+  );
+  assert.doesNotThrow(() =>
+    checkAgreementEscrowPayment(payment(algosdk.getApplicationAddress(123n), 200000n), bound, 123n),
+  );
+  assert.throws(() =>
+    checkAgreementEscrowPayment(
+      payment(algosdk.getApplicationAddress(123n), 123456789n),
+      bound,
+      123n,
+    ),
+  );
+  const account = {
+    amount: 999999999999n,
+    assets: [{ assetId: 10458941n, amount: 123456789n, isFrozen: false }],
+  };
+  assert.doesNotThrow(() => assertAgreementEscrowFunding(account, bound));
+  assert.equal(agreementEscrowFunded({ amount: account.amount }, bound), false);
+  assert.equal(
+    agreementEscrowFunded(
+      { ...account, assets: [{ ...account.assets[0], amount: 123456788n }] },
+      bound,
+    ),
+    false,
+  );
+  assert.equal(
+    agreementEscrowFunded(
+      { ...account, assets: [{ ...account.assets[0], amount: 123456790n }] },
+      bound,
+    ),
+    true,
+  );
+  assert.throws(
+    () =>
+      assertAgreementEscrowFunding(
+        { ...account, assets: [{ ...account.assets[0], isFrozen: true }] },
+        bound,
+      ),
+    /frozen/,
+  );
 });
 
 test('sponsor funding covers ready and the 8000 pooled claim fee for a zero-balance Xin', () => {
@@ -163,6 +269,54 @@ test('actual deployment bytes must preserve agreed keys, accounts, network and d
     return composer.buildGroup()[0].txn;
   };
   assert.doesNotThrow(() => checkAgreementTransaction(build(), bound, 'regtest'));
+  const asaBound = {
+    ...bound,
+    offer: {
+      payload: {
+        ...bound.offer.payload,
+        algoAmount: undefined,
+        contract: 'asa',
+        asset: { id: '10458941', amount: '123456789', decimals: 6 },
+      },
+    },
+  };
+  const asaArgs = [
+    new Uint8Array(32).fill(2),
+    xin.addr,
+    new Uint8Array(32).fill(3),
+    200n,
+    300n,
+    10458941n,
+    123456789n,
+  ];
+  const buildAsa = (methodArgs = asaArgs) =>
+    build({
+      method: algosdk.ABIMethod.fromSignature(
+        'createApplication(byte[],account,byte[],uint64,uint64,asset,uint64)void',
+      ),
+      methodArgs,
+    });
+  assert.doesNotThrow(() => checkAgreementTransaction(buildAsa(), asaBound, 'regtest'));
+  assert.throws(() => checkAgreementTransaction(buildAsa(), bound, 'regtest'), /deployment method/);
+  assert.throws(() => checkAgreementTransaction(build(), asaBound, 'regtest'), /deployment method/);
+  assert.throws(
+    () =>
+      checkAgreementTransaction(
+        buildAsa([...asaArgs.slice(0, 5), 31566704n, 123456789n]),
+        asaBound,
+        'regtest',
+      ),
+    /authenticated asset terms/,
+  );
+  assert.throws(
+    () =>
+      checkAgreementTransaction(
+        buildAsa([...asaArgs.slice(0, 6), 123456788n]),
+        asaBound,
+        'regtest',
+      ),
+    /authenticated asset terms/,
+  );
   assert.doesNotThrow(() =>
     checkAgreementTransaction(
       algosdk.decodeUnsignedTransaction(algosdk.encodeUnsignedTransaction(build())),

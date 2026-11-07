@@ -45,6 +45,7 @@ export interface ZebgenDepositLeakSwapMoneroResult {
 }
 
 export interface ZebgenSavedLeakSwap {
+  moneroRecovered?: boolean;
   origin?: string;
   deadlineUnit: 'round';
   createdRound: number;

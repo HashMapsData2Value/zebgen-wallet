@@ -107,6 +107,38 @@ test('encrypted swap survives JSON storage, preserves earliest height, rejects i
   await assert.rejects(listSwapRecords(store, 'secret'));
 });
 
+test('saved ASA terms survive encryption and cannot change asset, quantity, contract or network', async () => {
+  const store = storage();
+  const asa = {
+    ...record,
+    genesisHash: 'SGO1GKSzyE7IEPItTxCByw9x8FmnrCDexi9/cOUJOiI=',
+    agreementDigest: 'ab'.repeat(32),
+    contract: 'asa',
+    asset: { id: '10458941', amount: '123456789', decimals: 6 },
+    context: { ...record.context, network: 'stagenet' },
+  };
+  await saveSwapRecord(store, asa, 'secret');
+  assert.deepEqual(await listSwapRecords(store, 'secret'), [asa]);
+  await assert.rejects(
+    saveSwapRecord(store, { ...asa, asset: { ...asa.asset, amount: '123456790' } }, 'secret'),
+    /identity/,
+  );
+  const { contract, asset, ...withoutAsset } = asa;
+  await assert.rejects(saveSwapRecord(store, withoutAsset, 'secret'), /identity/);
+  for (const changes of [
+    { contract: undefined },
+    { asset: undefined },
+    { agreementDigest: undefined },
+    { asset: { ...asa.asset, id: '31566704' } },
+    { asset: { ...asa.asset, decimals: 5 } },
+    { asset: { ...asa.asset, amount: '0' } },
+    { asset: { ...asa.asset, amount: '18446744073709551616' } },
+    { asset: { ...asa.asset, symbol: 'USDC' } },
+    { context: { ...asa.context, network: 'mainnet' } },
+  ])
+    await assert.rejects(saveSwapRecord(storage(), { ...asa, ...changes }, 'secret'));
+});
+
 test('networks remain distinct and swapped encrypted records fail closed', async () => {
   const store = storage();
   await saveSwapRecord(store, record, 'secret');

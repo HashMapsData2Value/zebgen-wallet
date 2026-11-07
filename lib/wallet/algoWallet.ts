@@ -18,6 +18,7 @@ import { constantTimeEqual, decryptSeed, deriveLockVerifier, encryptSeed } from 
 import { createAlgodClient } from '../algorand/algodClient';
 import type { AlgodEndpoint, AlgorandNetworkId } from '../network/networks';
 import { verifyAlgorandGenesis } from '../network/chainIdentity';
+import { buildAssetTransfer, type AssetMetadata } from '../algorand/assets';
 
 export interface SignedInState {
   isSignedIn: boolean;
@@ -262,7 +263,15 @@ export async function prepareAlgoPayment(
   endpoint: AlgodEndpoint,
   note?: string,
   network?: AlgorandNetworkId,
-): Promise<{ txId: string; feeMicroAlgos: bigint; signed: Uint8Array; sender: string }> {
+  assetRequest?: { id: string; optIn?: boolean },
+): Promise<{
+  txId: string;
+  feeMicroAlgos: bigint;
+  signed: Uint8Array;
+  sender: string;
+  asset?: AssetMetadata & { optIn: boolean };
+  reserveMicroAlgos?: bigint;
+}> {
   if (!algosdk.isValidAddress(receiver)) {
     throw new Error('Enter a valid Algorand recipient address.');
   }
@@ -298,13 +307,29 @@ export async function prepareAlgoPayment(
       const algod = createAlgodClient(endpoint);
       const suggestedParams = await algod.getTransactionParams().do();
       if (network) verifyAlgorandGenesis(network, suggestedParams.genesisID ?? '', endpoint.server);
-      const transaction = algosdk.makePaymentTxnWithSuggestedParamsFromObject({
-        sender,
-        receiver,
-        amount: amountMicroAlgos,
-        note: note?.trim() ? new TextEncoder().encode(note.trim()) : undefined,
-        suggestedParams,
-      });
+      if (assetRequest && !network)
+        throw new Error('Asset transactions require a verified network.');
+      const assetTransfer = assetRequest
+        ? await buildAssetTransfer(
+            endpoint,
+            network!,
+            sender,
+            receiver,
+            amountMicroAlgos,
+            assetRequest.id,
+            assetRequest.optIn,
+            note?.trim() ? new TextEncoder().encode(note.trim()) : undefined,
+          )
+        : undefined;
+      const transaction =
+        assetTransfer?.transaction ??
+        algosdk.makePaymentTxnWithSuggestedParamsFromObject({
+          sender,
+          receiver,
+          amount: amountMicroAlgos,
+          note: note?.trim() ? new TextEncoder().encode(note.trim()) : undefined,
+          suggestedParams,
+        });
       const signature = await xhd.signAlgoTransaction(
         rootKey,
         KeyContext.Address,
@@ -313,7 +338,15 @@ export async function prepareAlgoPayment(
         transaction.bytesToSign(),
       );
       const signed = transaction.attachSignature(sender, signature);
-      return { txId: transaction.txID(), feeMicroAlgos: transaction.fee, signed, sender };
+      return {
+        txId: transaction.txID(),
+        feeMicroAlgos: transaction.fee,
+        signed,
+        sender,
+        ...(assetTransfer
+          ? { asset: assetTransfer.asset, reserveMicroAlgos: assetTransfer.reserveMicroAlgos }
+          : {}),
+      };
     } finally {
       rootKey.fill(0);
     }

@@ -12,6 +12,8 @@ test('activity reloads storage, polls read-only receipts, cleans up and ignores 
   const timers = [];
   const listeners = new Set();
   const logs = [];
+  const outgoingStatuses = [];
+  let receipt = { state: 'pool', confirmations: 0 };
   let stateIndex = 0;
   let loads = 0;
   let requests = 0;
@@ -101,7 +103,7 @@ test('activity reloads storage, polls read-only receipts, cleans up and ignores 
                 release = resolve;
               });
             if (fail) throw new Error('offline');
-            return { ok: true, status: { state: 'pool', confirmations: 0 } };
+            return { ok: true, status: receipt };
           },
         };
       throw new Error(`Unexpected dependency ${name}`);
@@ -111,6 +113,7 @@ test('activity reloads storage, polls read-only receipts, cleans up and ignores 
     address: 'sender',
     config: { network: 'regtest', daemon: { uri: 'http://localhost/' } },
     lockSecret: 'pin',
+    onStatusChange: (status) => outgoingStatuses.push(status),
   };
   const render = () => {
     stateIndex = 0;
@@ -119,7 +122,10 @@ test('activity reloads storage, polls read-only receipts, cleans up and ignores 
   };
   const settle = () => new Promise((resolve) => setImmediate(resolve));
   render();
-  const stopLoading = effects[0]();
+  effects[0]();
+  assert.equal(outgoingStatuses.at(-1).pending, true);
+  assert.equal(outgoingStatuses.at(-1).scope, JSON.stringify([props.address, props.config]));
+  const stopLoading = effects[1]();
   await settle();
   const tree = render();
   function text(element) {
@@ -127,8 +133,11 @@ test('activity reloads storage, polls read-only receipts, cleans up and ignores 
     return react.Children.toArray(element.props.children).map(text).join(' ');
   }
   assert.match(text(tree), new RegExp(saved.hash));
-  const stopPolling = effects[1]();
+  const stopPolling = effects[2]();
   await settle();
+  render();
+  effects[0]();
+  assert.equal(outgoingStatuses.at(-1).pending, true);
   assert.equal(requests, 1);
   assert.equal(timers[0].delay, 10000);
   assert.match(api.activityStatusLabel(saved, states[1][saved.hash]), /pool.*0 confirmations/);
@@ -143,6 +152,17 @@ test('activity reloads storage, polls read-only receipts, cleans up and ignores 
   assert.equal(logs.length, 1);
   assert.equal(states[1][saved.hash].state, 'pool');
   fail = false;
+  receipt = { state: 'confirmed', block: '150', confirmations: 1 };
+  await timers[0].callback();
+  render();
+  effects[0]();
+  assert.equal(outgoingStatuses.at(-1).pending, false);
+  assert.equal(outgoingStatuses.at(-1).confirmedHeight, 150);
+  receipt = { state: 'unknown' };
+  await timers[0].callback();
+  render();
+  effects[0]();
+  assert.equal(outgoingStatuses.at(-1).pending, true);
   blocked = true;
   const pending = timers[0].callback();
   await settle();

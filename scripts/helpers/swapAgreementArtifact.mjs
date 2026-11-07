@@ -9,6 +9,9 @@ const moduleUrl = new URL('../../lib/wallet/swapAgreementArtifact.ts', import.me
 export const canonical = JSON.parse(
   readFileSync(new URL('../contracts/LeakSwap.arc56.json', moduleUrl), 'utf8'),
 );
+export const asaCanonical = JSON.parse(
+  readFileSync(new URL('../contracts/AsaLeakSwap.json', moduleUrl), 'utf8'),
+);
 export const template = readFileSync(
   new URL('../contracts/FeeSponsorLSig.teal', moduleUrl),
   'utf8',
@@ -18,6 +21,7 @@ const modules = {
   '@noble/hashes/utils.js': { bytesToHex },
   './tealAssembler': { assembleTeal },
   '../contracts/LeakSwap.arc56.json': canonical,
+  '../contracts/AsaLeakSwap.json': asaCanonical,
   '../contracts/FeeSponsorLSig.teal?raw': template,
   '../provider/base64': { bytesToBase64: (bytes) => Buffer.from(bytes).toString('base64') },
 };

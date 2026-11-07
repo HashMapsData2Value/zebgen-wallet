@@ -14,13 +14,12 @@ export async function signCanonicalSwapHandshake(
     throw new Error('Only structured LeakSwap messages can be signed.');
   const bytes = handshakeSigningBytes(message.kind, message.payload);
   const text = new TextDecoder().decode(bytes);
+  const variant =
+    'contract' in message.payload && message.payload.contract === 'asa' ? 'ASA' : 'v1';
+  const domain = `LeakSwap/${message.kind === 'invite' ? 'Offer' : 'Acceptance'}/${variant}`;
   if (
     ['TX', 'MX', 'Program', 'ProgData'].some((prefix) => text.startsWith(prefix)) ||
-    !text.startsWith(
-      message.kind === 'invite'
-        ? '{"domain":"LeakSwap/Offer/v1","payload":'
-        : '{"domain":"LeakSwap/Acceptance/v1","payload":',
-    )
+    !text.startsWith(`{"domain":"${domain}","payload":`)
   ) {
     throw new Error('Only application-domain LeakSwap messages can be signed.');
   }

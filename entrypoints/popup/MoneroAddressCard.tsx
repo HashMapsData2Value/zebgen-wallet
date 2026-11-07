@@ -22,6 +22,8 @@ interface MoneroAddressCardProps {
   walletId: number;
   lockSecret: string;
   restoreHeight?: number;
+  pendingOutgoing?: boolean;
+  outgoingConfirmedHeight?: number;
 }
 
 function MoneroAddressCard({
@@ -36,6 +38,8 @@ function MoneroAddressCard({
   walletId,
   lockSecret,
   restoreHeight,
+  pendingOutgoing,
+  outgoingConfirmedHeight,
 }: MoneroAddressCardProps) {
   const network = settings.monero.network;
   const color = networkColor(network);
@@ -103,6 +107,8 @@ function MoneroAddressCard({
           walletId={walletId}
           lockSecret={lockSecret}
           restoreHeight={restoreHeight}
+          pendingOutgoing={pendingOutgoing}
+          outgoingConfirmedHeight={outgoingConfirmedHeight}
         />
       </div>
     </>

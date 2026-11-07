@@ -13,6 +13,7 @@ export function recoverSettlementScalar(
     sender: string;
     publicSpendKey: string;
     method: 'leakyClaim' | 'leakyRefund';
+    contract?: 'asa';
   },
 ): string {
   const call = transaction.applicationCall;
@@ -28,7 +29,9 @@ export function recoverSettlementScalar(
     !equal(transaction.genesisHash ?? new Uint8Array(), binding.genesisHash) ||
     !equal(
       call.appArgs[0] ?? new Uint8Array(),
-      algosdk.ABIMethod.fromSignature(`${binding.method}(byte[],pay)void`).getSelector(),
+      algosdk.ABIMethod.fromSignature(
+        `${binding.method}(byte[]${binding.contract === 'asa' ? '' : ',pay'})void`,
+      ).getSelector(),
     ) ||
     call.appArgs.length !== 2 ||
     call.appArgs[1].length !== 66 ||

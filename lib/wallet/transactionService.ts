@@ -37,6 +37,7 @@ export type PrepareTransactionRequest = {
       endpoint: AlgodEndpoint;
       network: AlgorandNetworkId;
       note?: string;
+      asset?: { id: string; optIn?: boolean };
     }
   | {
       chain: 'monero';
@@ -54,6 +55,15 @@ export interface TransactionReview {
   amountAtomic: string;
   feeAtomic: string;
   expiresAt: number;
+  asset?: {
+    id: string;
+    symbol: string;
+    name: string;
+    decimals: number;
+    curated: boolean;
+    optIn: boolean;
+  };
+  reserveMicroAlgos?: string;
 }
 
 export type TransactionResponse =
@@ -165,6 +175,7 @@ export async function prepareTransaction(
         request.endpoint,
         request.note,
         request.network,
+        request.asset,
       );
       if (transaction.sender !== request.primaryAddress)
         throw new Error('Sender account changed. Prepare the transaction again.');
@@ -180,6 +191,12 @@ export async function prepareTransaction(
           amountAtomic: request.amountAtomic,
           feeAtomic: transaction.feeMicroAlgos.toString(),
           expiresAt,
+          ...(transaction.asset
+            ? {
+                asset: transaction.asset,
+                reserveMicroAlgos: transaction.reserveMicroAlgos?.toString(),
+              }
+            : {}),
         },
       };
     } else {

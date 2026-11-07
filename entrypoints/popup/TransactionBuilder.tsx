@@ -13,6 +13,7 @@ import MoneroChainHeight from './MoneroChainHeight';
 import MoneroConfirmation from './MoneroConfirmation';
 import type { TransactionStatus } from '../../lib/wallet/transactionStatus';
 import { getAlgoBalance } from '../../lib/algorand/algodClient';
+import { getAlgoAssets, type AssetMetadata } from '../../lib/algorand/assets';
 import { RefreshCw } from 'lucide-react';
 import { ensureHostPermissions } from '../../lib/network/hostPermissions';
 import type {
@@ -24,6 +25,7 @@ import { networkLabel } from '../../lib/network/networks';
 import type { TransactionReview } from '../../lib/wallet/transactionService';
 import { formatAtomic } from '../../lib/wallet/formatAtomic';
 import CopyValue from './CopyValue';
+import AssetLogo from './AssetLogo';
 import { addressValidationError } from '../../lib/wallet/addressValidation';
 import { balanceCheckpointKey, loadBalanceCheckpoint } from '../../lib/wallet/moneroBalanceCache';
 
@@ -50,6 +52,8 @@ interface AlgorandTransactionBuilderProps {
   lockSecret: string;
   endpoint: AlgodEndpoint;
   network: AlgorandNetworkId;
+  asset?: AssetMetadata;
+  optIn?: boolean;
 }
 
 interface MoneroTransactionBuilderProps {
@@ -64,8 +68,10 @@ interface MoneroTransactionBuilderProps {
 type TransactionBuilderProps = AlgorandTransactionBuilderProps | MoneroTransactionBuilderProps;
 
 function TransactionBuilder(props: TransactionBuilderProps) {
-  const [recipient, setRecipient] = useState('');
-  const [amount, setAmount] = useState('');
+  const asset = props.chain === 'algorand' ? props.asset : undefined;
+  const isOptIn = props.chain === 'algorand' && Boolean(props.optIn);
+  const [recipient, setRecipient] = useState(isOptIn ? props.sender : '');
+  const [amount, setAmount] = useState(isOptIn ? '0' : '');
   const [note, setNote] = useState('');
   const [restoreHeight, setRestoreHeight] = useState(
     String((props.chain === 'monero' && props.defaultRestoreHeight) || 0),
@@ -93,7 +99,7 @@ function TransactionBuilder(props: TransactionBuilderProps) {
   const balanceController = useRef<AbortController | null>(null);
   const balanceKey = JSON.stringify(
     props.chain === 'algorand'
-      ? [props.chain, props.sender, props.network, props.endpoint]
+      ? [props.chain, props.sender, props.network, props.endpoint, ...(asset ? [asset.id] : [])]
       : [props.chain, props.sender, props.walletId, props.config, restoreHeight],
   );
 
@@ -133,6 +139,19 @@ function TransactionBuilder(props: TransactionBuilderProps) {
     }
     async function refresh() {
       if (props.chain !== 'algorand') return;
+      if (asset) {
+        try {
+          const holdings = await getAlgoAssets(props.endpoint, props.sender, props.network);
+          if (!active) return;
+          const holding = holdings.find((item) => item.id === asset.id);
+          setBalance({ key: balanceKey, atomic: holding?.amountAtomic ?? '0' });
+          setBalanceError(holding?.frozen ? 'This asset holding is frozen.' : null);
+        } catch (failure) {
+          console.error('Unable to load send asset balance', failure);
+          if (active) setBalanceError(failure instanceof Error ? failure.message : String(failure));
+        }
+        return;
+      }
       const result = await getAlgoBalance(props.endpoint, props.sender, props.network);
       if (!active) return;
       if (result.ok && result.spendableAtomic !== undefined) {
@@ -195,8 +214,11 @@ function TransactionBuilder(props: TransactionBuilderProps) {
     };
   }, [transactionId, receiptRefresh]);
 
-  const decimals = props.chain === 'algorand' ? 6 : 12;
-  const symbol = props.chain === 'algorand' ? 'ALGO' : 'XMR';
+  const decimals = asset?.decimals ?? (props.chain === 'algorand' ? 6 : 12);
+  const symbol = asset?.symbol ?? (props.chain === 'algorand' ? 'ALGO' : 'XMR');
+  const feeDecimals = props.chain === 'algorand' ? 6 : 12;
+  const feeSymbol = props.chain === 'algorand' ? 'ALGO' : 'XMR';
+  const allowZero = props.chain === 'algorand' && (!asset || isOptIn);
   const sender = props.sender;
   const network = props.chain === 'algorand' ? props.network : props.config.network;
   const isSweep = props.chain === 'monero' && sendAll;
@@ -206,8 +228,15 @@ function TransactionBuilder(props: TransactionBuilderProps) {
   let amountError: string | null = null;
   if (amount.trim() && !isSweep) {
     try {
-      const units = parseUnits(amount, decimals, props.chain === 'algorand');
-      if (available !== null && props.chain === 'algorand' && units + 1000n > BigInt(available)) {
+      const units = parseUnits(amount, decimals, allowZero);
+      if (asset && !isOptIn && available !== null && units > BigInt(available)) {
+        amountError = 'Insufficient ASA balance.';
+      } else if (
+        !asset &&
+        available !== null &&
+        props.chain === 'algorand' &&
+        units + 1000n > BigInt(available)
+      ) {
         amountError = `Insufficient funds. ${formatAtomic(available, decimals)} ${symbol} available before transaction fees${props.chain === 'algorand' ? ' (account minimum reserved)' : ' (unlocked)'}.`;
       }
     } catch (failure) {
@@ -292,7 +321,7 @@ function TransactionBuilder(props: TransactionBuilderProps) {
         props.chain === 'algorand' ? props.endpoint.server : props.config.daemon.uri,
       ]);
       if (!isSweep) {
-        parseUnits(amount, decimals, props.chain === 'algorand');
+        parseUnits(amount, decimals, allowZero);
       }
       if (!recipient.trim()) {
         throw new Error('Recipient address is required.');
@@ -306,9 +335,7 @@ function TransactionBuilder(props: TransactionBuilderProps) {
       const common = {
         primaryAddress: sender,
         recipient: recipient.trim(),
-        amountAtomic: isSweep
-          ? '0'
-          : parseUnits(amount, decimals, props.chain === 'algorand').toString(),
+        amountAtomic: isSweep ? '0' : parseUnits(amount, decimals, allowZero).toString(),
         lockSecret: props.lockSecret,
       };
       const response = await prepareTransactionViaBackground(
@@ -320,6 +347,7 @@ function TransactionBuilder(props: TransactionBuilderProps) {
               endpoint: props.endpoint,
               network: props.network,
               note,
+              ...(asset ? { asset: { id: asset.id, optIn: isOptIn } } : {}),
             }
           : {
               ...common,
@@ -331,6 +359,12 @@ function TransactionBuilder(props: TransactionBuilderProps) {
             },
       );
       if (!response.ok) throw new Error(response.error);
+      if (
+        asset &&
+        (response.review.asset?.id !== asset.id ||
+          response.review.asset.decimals !== asset.decimals)
+      )
+        throw new Error('Asset changed during preparation. Reload the asset and review again.');
       setPrepared(response.review);
       setIsReviewing(true);
     } catch (err) {
@@ -368,7 +402,9 @@ function TransactionBuilder(props: TransactionBuilderProps) {
       if (!sent.ok) throw new Error(sent.error);
       setBalance(null);
       setResult(
-        `${props.chain === 'algorand' ? 'Submitted' : 'Relayed'} ${sent.review.hash} · amount ${formatAtomic(sent.review.amountAtomic, decimals)} ${symbol} · fee ${formatAtomic(sent.review.feeAtomic, decimals)} ${symbol}`,
+        isOptIn
+          ? `Submitted ${symbol} opt-in ${sent.review.hash} · fee ${formatAtomic(sent.review.feeAtomic, feeDecimals)} ${feeSymbol}`
+          : `${props.chain === 'algorand' ? 'Submitted' : 'Relayed'} ${sent.review.hash} · amount ${formatAtomic(sent.review.amountAtomic, decimals)} ${symbol} · fee ${formatAtomic(sent.review.feeAtomic, feeDecimals)} ${feeSymbol}`,
       );
       setTransactionId(sent.review.hash);
       setPrepared(null);
@@ -388,117 +424,145 @@ function TransactionBuilder(props: TransactionBuilderProps) {
           {sender.slice(0, 10)}...{sender.slice(-8)}
         </code>
       </div>
+      {asset ? (
+        <>
+          {isOptIn ? <h3>Opt in to {symbol}</h3> : null}
+          <p className="hint">
+            {asset.curated ? <AssetLogo assetId={asset.id} network={network} /> : null}
+            {asset.name} ({symbol}) · ID {asset.id}
+          </p>
+        </>
+      ) : null}
 
       {result ? null : !isReviewing ? (
         <form className="import-form" onSubmit={onReview}>
           <fieldset className="transaction-fields" disabled={isSubmitting}>
-            <label htmlFor={`${props.chain}-tx-recipient`}>Recipient</label>
-            <input
-              id={`${props.chain}-tx-recipient`}
-              data-address-status={recipientStatus}
-              aria-invalid={recipientStatus === 'invalid'}
-              aria-describedby={recipientStatus ? `${props.chain}-recipient-feedback` : undefined}
-              value={recipient}
-              onChange={(event) => {
-                setRecipient(event.target.value);
-                resetReview();
-              }}
-              placeholder={`${symbol} address`}
-              autoComplete="off"
-              required
-            />
-            {recipientStatus ? (
-              <p
-                id={`${props.chain}-recipient-feedback`}
-                className={recipientError ? 'error' : 'probe-ok'}
-                role={recipientError ? 'alert' : 'status'}
-              >
-                {recipientError ??
-                  (props.chain === 'monero'
-                    ? 'Valid address for the selected Monero network.'
-                    : 'Valid Algorand address checksum. Confirm the recipient uses the selected network.')}
-              </p>
-            ) : null}
-            <label htmlFor={`${props.chain}-tx-amount`}>Amount ({symbol})</label>
-            <input
-              id={`${props.chain}-tx-amount`}
-              data-address-status={amountError ? 'invalid' : undefined}
-              aria-invalid={!!amountError}
-              aria-describedby={`${props.chain}-amount-feedback`}
-              value={amount}
-              onChange={(event) => {
-                setAmount(event.target.value);
-                resetReview();
-              }}
-              placeholder="0.0"
-              inputMode="decimal"
-              required={!isSweep}
-              disabled={isSweep}
-            />
-            <div id={`${props.chain}-amount-feedback`}>
-              {amountError ? (
-                <p className="error" role="alert">
-                  {amountError}
-                </p>
-              ) : null}
-              {available !== null ? (
-                <p className="hint" role="status">
-                  {props.chain === 'monero'
-                    ? 'Last verified unlocked balance'
-                    : 'Available before fees'}
-                  : {formatAtomic(available, decimals)} {symbol}
-                  {props.chain === 'algorand'
-                    ? ' (account minimum reserved)'
-                    : '. Transaction review rechecks spendable funds and fees.'}
-                </p>
-              ) : !balanceBusy ? (
-                <p className="hint" role="status">
-                  {props.chain === 'monero'
-                    ? 'Transaction review will check spendable funds and fees. No separate balance scan is required.'
-                    : 'Available balance not checked.'}
-                </p>
-              ) : null}
-              {props.chain === 'monero' && (balanceBusy || isSubmitting) ? (
-                <ScanActivity
-                  restoreHeight={Number(restoreHeight)}
-                  scannedHeight={scanProgress?.scannedHeight}
-                  targetHeight={scanProgress?.targetHeight}
-                  onStop={balanceBusy ? stopBalanceScan : undefined}
-                />
-              ) : null}
-              {props.chain === 'monero' ? (
-                <button
-                  type="button"
-                  className="secondary"
-                  title="Scan unlocked balance"
-                  aria-label="Scan unlocked balance"
-                  disabled={balanceBusy || isSubmitting}
-                  onClick={checkMoneroBalance}
-                >
-                  <RefreshCw
-                    size={16}
-                    style={{ flexShrink: 0 }}
-                    className={balanceBusy ? 'is-spinning' : ''}
-                  />{' '}
-                  {balanceBusy ? 'Scanning...' : 'Update balance'}
-                </button>
-              ) : null}
-              {balanceError ? (
-                <p className="error" role="alert">
-                  {balanceError}
-                </p>
-              ) : null}
-            </div>
-            {props.chain === 'algorand' ? (
+            {isOptIn ? (
               <>
-                <label htmlFor="algorand-tx-note">Note (optional)</label>
-                <input
-                  id="algorand-tx-note"
-                  value={note}
-                  onChange={(event) => setNote(event.target.value)}
-                  maxLength={1024}
-                />
+                <p>
+                  Account: <code className="receipt-destination">{sender}</code>
+                </p>
+                <p>
+                  No {symbol} will be sent. Additional minimum balance: 0.1 ALGO. Network fee is
+                  paid separately in ALGO.
+                </p>
               </>
+            ) : (
+              <>
+                <label htmlFor={`${props.chain}-tx-recipient`}>Recipient</label>
+                <input
+                  id={`${props.chain}-tx-recipient`}
+                  data-address-status={recipientStatus}
+                  aria-invalid={recipientStatus === 'invalid'}
+                  aria-describedby={
+                    recipientStatus ? `${props.chain}-recipient-feedback` : undefined
+                  }
+                  value={recipient}
+                  readOnly={isOptIn}
+                  onChange={(event) => {
+                    setRecipient(event.target.value);
+                    resetReview();
+                  }}
+                  placeholder={`${symbol} address`}
+                  autoComplete="off"
+                  required
+                />
+                {recipientStatus ? (
+                  <p
+                    id={`${props.chain}-recipient-feedback`}
+                    className={recipientError ? 'error' : 'probe-ok'}
+                    role={recipientError ? 'alert' : 'status'}
+                  >
+                    {recipientError ??
+                      (props.chain === 'monero'
+                        ? 'Valid address for the selected Monero network.'
+                        : 'Valid Algorand address checksum. Confirm the recipient uses the selected network.')}
+                  </p>
+                ) : null}
+                <label htmlFor={`${props.chain}-tx-amount`}>Amount ({symbol})</label>
+                <input
+                  id={`${props.chain}-tx-amount`}
+                  data-address-status={amountError ? 'invalid' : undefined}
+                  aria-invalid={!!amountError}
+                  aria-describedby={`${props.chain}-amount-feedback`}
+                  value={amount}
+                  onChange={(event) => {
+                    setAmount(event.target.value);
+                    resetReview();
+                  }}
+                  placeholder="0.0"
+                  inputMode="decimal"
+                  required={!isSweep}
+                  disabled={isSweep || isOptIn}
+                />
+                <div id={`${props.chain}-amount-feedback`}>
+                  {amountError ? (
+                    <p className="error" role="alert">
+                      {amountError}
+                    </p>
+                  ) : null}
+                  {available !== null ? (
+                    <p className="hint" role="status">
+                      {props.chain === 'monero'
+                        ? 'Last verified unlocked balance'
+                        : 'Available before fees'}
+                      : {formatAtomic(available, decimals)} {symbol}
+                      {props.chain === 'algorand' && !asset
+                        ? ' (account minimum reserved)'
+                        : '. Transaction review rechecks spendable funds and fees.'}
+                    </p>
+                  ) : !balanceBusy ? (
+                    <p className="hint" role="status">
+                      {props.chain === 'monero'
+                        ? 'Transaction review will check spendable funds and fees. No separate balance scan is required.'
+                        : 'Available balance not checked.'}
+                    </p>
+                  ) : null}
+                  {props.chain === 'monero' && (balanceBusy || isSubmitting) ? (
+                    <ScanActivity
+                      restoreHeight={Number(restoreHeight)}
+                      scannedHeight={scanProgress?.scannedHeight}
+                      targetHeight={scanProgress?.targetHeight}
+                      onStop={balanceBusy ? stopBalanceScan : undefined}
+                    />
+                  ) : null}
+                  {props.chain === 'monero' ? (
+                    <button
+                      type="button"
+                      className="secondary"
+                      title="Scan unlocked balance"
+                      aria-label="Scan unlocked balance"
+                      disabled={balanceBusy || isSubmitting}
+                      onClick={checkMoneroBalance}
+                    >
+                      <RefreshCw
+                        size={16}
+                        style={{ flexShrink: 0 }}
+                        className={balanceBusy ? 'is-spinning' : ''}
+                      />{' '}
+                      {balanceBusy ? 'Scanning...' : 'Update balance'}
+                    </button>
+                  ) : null}
+                  {balanceError ? (
+                    <p className="error" role="alert">
+                      {balanceError}
+                    </p>
+                  ) : null}
+                </div>
+              </>
+            )}
+            {props.chain === 'algorand' ? (
+              !isOptIn ? (
+                <>
+                  <label htmlFor="algorand-tx-note">Note (optional)</label>
+                  <input
+                    id="algorand-tx-note"
+                    value={note}
+                    onChange={(event) => setNote(event.target.value)}
+                    maxLength={1024}
+                  />
+                </>
+              ) : null
             ) : (
               <>
                 <label className="checkbox-label" htmlFor="monero-tx-send-all">
@@ -543,44 +607,64 @@ function TransactionBuilder(props: TransactionBuilderProps) {
                 ? props.chain === 'monero'
                   ? 'Scanning and Preparing...'
                   : 'Preparing...'
-                : 'Review Transaction'}
+                : isOptIn
+                  ? 'Review opt-in'
+                  : 'Review Transaction'}
             </button>
           </fieldset>
         </form>
       ) : (
         <div className="transaction-review">
           <p>
-            <span>From</span>
+            <span>{isOptIn ? 'Account' : 'From'}</span>
             <code>{sender}</code>
           </p>
-          <p>
-            <span>To</span>
-            <code>{recipient.trim()}</code>
-          </p>
-          <p>
-            <span>Amount{isSweep ? ' (entire unlocked balance minus fee)' : ''}</span>
-            <strong>
-              {prepared ? formatAtomic(prepared.amountAtomic, decimals) : amount} {symbol}
-            </strong>
-          </p>
+          {!isOptIn ? (
+            <>
+              <p>
+                <span>To</span>
+                <code>{recipient.trim()}</code>
+              </p>
+              <p>
+                <span>Amount{isSweep ? ' (entire unlocked balance minus fee)' : ''}</span>
+                <strong>
+                  {prepared ? formatAtomic(prepared.amountAtomic, decimals) : amount} {symbol}
+                </strong>
+              </p>
+            </>
+          ) : null}
           {prepared ? (
             <>
               <p>
                 <span>Fee</span>
                 <strong>
-                  {formatAtomic(prepared.feeAtomic, decimals)} {symbol}
+                  {formatAtomic(prepared.feeAtomic, feeDecimals)} {feeSymbol}
                 </strong>
               </p>
               <p>
                 <span>Total debit</span>
                 <strong>
-                  {formatAtomic(
-                    (BigInt(prepared.amountAtomic) + BigInt(prepared.feeAtomic)).toString(),
-                    decimals,
-                  )}{' '}
-                  {symbol}
+                  {isOptIn ? (
+                    `${formatAtomic(prepared.feeAtomic, 6)} ALGO`
+                  ) : asset ? (
+                    `${formatAtomic(prepared.amountAtomic, decimals)} ${symbol} + ${formatAtomic(prepared.feeAtomic, 6)} ALGO`
+                  ) : (
+                    <>
+                      {formatAtomic(
+                        (BigInt(prepared.amountAtomic) + BigInt(prepared.feeAtomic)).toString(),
+                        decimals,
+                      )}{' '}
+                      {symbol}
+                    </>
+                  )}
                 </strong>
               </p>
+              {prepared.reserveMicroAlgos && BigInt(prepared.reserveMicroAlgos) > 0n ? (
+                <p>
+                  <span>Additional minimum balance</span>
+                  <strong>{formatAtomic(prepared.reserveMicroAlgos, 6)} ALGO</strong>
+                </p>
+              ) : null}
             </>
           ) : null}
           <p>
@@ -623,10 +707,10 @@ function TransactionBuilder(props: TransactionBuilderProps) {
                 onClick={resetReview}
                 disabled={isSubmitting}
               >
-                Edit
+                {isOptIn ? 'Back' : 'Edit'}
               </button>
               <button type="submit" disabled={isSubmitting || !approvalSecret}>
-                {isSubmitting ? 'Broadcasting...' : 'Confirm and Send'}
+                {isSubmitting ? 'Broadcasting...' : isOptIn ? 'Confirm opt-in' : 'Confirm and Send'}
               </button>
             </div>
           </form>
@@ -642,16 +726,20 @@ function TransactionBuilder(props: TransactionBuilderProps) {
         <div className="transaction-result" role="status">
           <h3>
             {receiptStatus?.state === 'confirmed'
-              ? 'Transaction confirmed'
+              ? isOptIn
+                ? `${symbol} opt-in confirmed`
+                : 'Transaction confirmed'
               : receiptStatus?.state === 'rejected'
-                ? 'Transaction rejected'
+                ? isOptIn
+                  ? 'Opt-in rejected'
+                  : 'Transaction rejected'
                 : receiptStatus?.state === 'pool'
                   ? 'In transaction pool (0 confirmations)'
                   : receiptStatus?.state === 'unknown'
                     ? 'Transaction status unknown'
                     : 'Awaiting confirmation'}
           </h3>
-          {sentAmount !== null ? (
+          {sentAmount !== null && !isOptIn ? (
             <p>
               <strong>
                 {formatAtomic(sentAmount, decimals)} {symbol}
@@ -659,7 +747,7 @@ function TransactionBuilder(props: TransactionBuilderProps) {
             </p>
           ) : null}
           <p>
-            To: <code className="receipt-destination">{recipient}</code>
+            {isOptIn ? 'Account' : 'To'}: <code className="receipt-destination">{recipient}</code>
           </p>
           {props.chain === 'monero' ? (
             <MoneroConfirmation network={props.config.network} status={receiptStatus} />
@@ -691,18 +779,20 @@ function TransactionBuilder(props: TransactionBuilderProps) {
           >
             <RefreshCw size={18} />
           </button>
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => {
-              resetReview();
-              setAmount('');
-              setRecipient('');
-              setNote('');
-            }}
-          >
-            New transaction
-          </button>
+          {!isOptIn ? (
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                resetReview();
+                setAmount('');
+                setRecipient('');
+                setNote('');
+              }}
+            >
+              New transaction
+            </button>
+          ) : null}
         </div>
       ) : null}
     </div>
