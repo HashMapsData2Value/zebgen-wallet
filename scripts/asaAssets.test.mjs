@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
@@ -11,6 +12,35 @@ const shared = require('leakswap-utils/dist/algorandAssets.js');
 const sender = algosdk.generateAccount().addr.toString();
 const receiver = algosdk.generateAccount().addr.toString();
 const endpoint = { server: 'https://testnet-api.algonode.cloud', port: '', token: '' };
+
+test('packaged shared library pins source provenance and lockfile integrity without a sibling checkout', () => {
+  const json = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
+  const provenance = json('../vendor/leakswap-utils.json');
+  const manifest = json('../package.json');
+  const lock = json('../package-lock.json');
+  assert.match(provenance.commit, /^[a-f0-9]{40}$/);
+  assert.match(provenance.tree, /^[a-f0-9]{40}$/);
+  assert.equal(
+    provenance.repository,
+    'https://github.com/HashMapsData2Value/leakswap-protocol.git',
+  );
+  assert.equal(provenance.archive, `leakswap-utils-${provenance.commit}.tgz`);
+  const dependency = `file:vendor/${provenance.archive}`;
+  assert.equal(manifest.dependencies['leakswap-utils'], dependency);
+  assert.equal(lock.packages[''].dependencies['leakswap-utils'], dependency);
+  const installed = lock.packages['node_modules/leakswap-utils'];
+  assert.equal(installed.resolved, dependency);
+  assert.notEqual(installed.link, true);
+  const archive = readFileSync(new URL(`../vendor/${provenance.archive}`, import.meta.url));
+  assert.equal(
+    provenance.integrity,
+    `sha512-${createHash('sha512').update(archive).digest('base64')}`,
+  );
+  assert.equal(installed.integrity, provenance.integrity);
+  assert.equal(installed.version, provenance.version);
+  assert.equal(require('leakswap-utils/package.json').version, provenance.version);
+  assert.deepEqual(require('leakswap-utils').CURATED_ASSETS, shared.CURATED_ASSETS);
+});
 
 function fixture() {
   const state = {

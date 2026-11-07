@@ -124,6 +124,25 @@ enables previews and serves `site-dist` for both deployment types.
 
 ### Local development and browser tests
 
+`npm ci` installs the shared LeakSwap library from the checked-in archive in
+`vendor/`; installing and building the wallet does not require a sibling protocol
+checkout or an unpublished registry version. The provenance record
+`vendor/leakswap-utils.json` identifies the protocol commit, source tree, package
+version and archive integrity. The lockfile also verifies the archive integrity.
+
+To refresh this dependency from committed protocol sources, with the protocol's
+development dependencies already installed, run:
+
+```sh
+node scripts/package-leakswap-utils.mjs /path/to/leakswap-protocol
+```
+
+The script compiles into a fresh temporary directory and creates a local archive
+without publishing or downloading anything. Run the offline install command it
+prints, then review the archive, provenance record, dependency and lockfile
+changes together. Ordinary development needs only `npm ci`; regenerating this
+archive is not an install or release hook.
+
 `npm run test:chrome` and `npm run test:firefox` build into isolated test
 directories and exercise the built scan page with a test background in a real
 browser. They cover readiness, the background handshake, displayed progress,

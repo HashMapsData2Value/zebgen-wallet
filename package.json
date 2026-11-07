@@ -37,7 +37,7 @@
     "@scure/bip39": "^2.2.0",
     "algosdk": "^3.6.0",
     "idb": "^8.0.3",
-    "leakswap-utils": "file:../leakswap-all/leakswap-protocol/leakswap-utils",
+    "leakswap-utils": "file:vendor/leakswap-utils-639d59ceb4e1aea3828b7565e37bc8e644539409.tgz",
     "lucide-react": "^1.57.0",
     "qrcode.react": "^4.2.0",
     "react": "^19.2.4",
