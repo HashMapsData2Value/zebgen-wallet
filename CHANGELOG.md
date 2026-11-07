@@ -1,3 +1,15 @@
+# [0.1.0-beta.2](https://github.com/HashMapsData2Value/zebgen-wallet/compare/v0.1.0-beta.1...v0.1.0-beta.2) (2026-11-07)
+
+
+### Bug Fixes
+
+* package pinned LeakSwap utilities for standalone wallet builds ([b5694cc](https://github.com/HashMapsData2Value/zebgen-wallet/commit/b5694ccd80a8df970ff95c371a8542a6c8fb756a))
+
+
+### Features
+
+* add curated ASA inventory and wallet-owned swaps ([d2d2ae9](https://github.com/HashMapsData2Value/zebgen-wallet/commit/d2d2ae9c2597e2e6f269c9dba5d532884c6f50e7))
+
 # [0.1.0-beta.1](https://github.com/HashMapsData2Value/zebgen-wallet/compare/v0.0.1-beta.4...v0.1.0-beta.1) (2026-10-30)
 
 
