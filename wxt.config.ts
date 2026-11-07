@@ -2,6 +2,7 @@ import { defineConfig } from 'wxt';
 import { nodePolyfills } from 'vite-plugin-node-polyfills';
 import { resolve } from 'node:path';
 import packageJson from './package.json';
+import { createLocalnetAsaPlugin, readLocalnetAsaFixture } from './scripts/localnetAsaFixture.mjs';
 
 // See https://wxt.dev/api/config.html
 export default defineConfig({
@@ -39,6 +40,9 @@ export default defineConfig({
         : [],
     },
     plugins: [
+      ...(process.env.LEAKSWAP_TEST_ASA_FIXTURE
+        ? [createLocalnetAsaPlugin(readLocalnetAsaFixture(process.env.LEAKSWAP_TEST_ASA_FIXTURE))]
+        : []),
       nodePolyfills(),
       {
         name: 'content-hashed-wasm',

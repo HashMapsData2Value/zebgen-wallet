@@ -16,6 +16,7 @@ node_modules
 .output-firefox-test/
 .output-chrome-test/
 .output-beta-validation/
+.output-swap-invite-ui/
 site-dist/
 stats.html
 stats-*.json

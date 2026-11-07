@@ -136,6 +136,79 @@ For Chrome, install the matching browser once with
 For Firefox, install Firefox or set `FIREFOX_BINARY` to its executable.
 Tests use disposable profiles and do not touch an installed wallet.
 
+On the ASA feature branch, run the real swap-page-to-extension approval check
+with the sibling LeakSwap private checkout and its installed `e2e-ui` dependencies.
+Start its beta swap page (`VITE_BETA_PAGE=true`) on port 5188, then run:
+
+```sh
+HEADED=1 SWAP_URL=http://127.0.0.1:5188/ npm run test:swap-invite-ui
+```
+
+This builds an isolated localhost-enabled extension, creates a disposable wallet,
+connects through the real permission window, and creates a Testnet USDC invitation
+from the page's asset, amount, and deadline controls. The real provider, content
+scripts, background validator, approval screen, and wallet signer are not mocked.
+Read-only Algod and Monero height responses are fixtures; other external requests
+are blocked. The test checks exact approval terms, rejects malformed requests
+before approval, and checks denial, closing the approval window, and a wrong-password
+retry before signing. It independently verifies the signature and terms, closes
+and reopens Chromium with the same disposable encrypted wallet, reconnects, and
+verifies a new invitation has the same Algorand identity but a fresh swap ID and
+Monero share. No transactions are broadcast. It does not certify funded swaps or settlement. Omit
+`HEADED=1` for headless execution; this check is not yet wired into release CI.
+
+### Local Swap Regression Gates
+
+```sh
+npm test
+HEADED=1 npm run test:swaps
+HEADED=1 npm run test:swaps:avm
+```
+
+`npm test` now includes the wallet swap gate, not only mnemonic checks. It runs
+provider, cryptographic, funding, settlement, encrypted-storage, backup, recovery,
+and account-transition tests with controlled dependencies. It does not run browsers.
+
+`test:swaps` adds page-budget tests, rendered workflow branches, the real extension
+approval/signing/restart test, and ASA contract/sponsor unit tests. It starts and
+closes its own beta Vite server on an available loopback port. The sibling private
+and protocol checkouts and their installed dependencies are required, along with
+cached Chromium. Tests fail rather than skip if prerequisites are missing.
+
+`test:swaps:avm` additionally executes real Algorand settlement on a uniquely named
+disposable Docker chain. Docker must already be running with the
+`algorand/algod:latest` image cached (or `ASA_TEST_ALGOD_IMAGE` configured). The
+test uses `--pull never`; it does not download images, reset existing chains,
+use persistent manual wallet profiles, or broadcast to public chains. The broader
+gate remains a local feature-branch command, not a fully provisioned CI workflow.
+
+| Layer             | Exercised Paths                                                                                                                                                                                 | Boundary                                                                     |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| Real extension    | Malformed ASA requests, exact approval terms, denial, window close, wrong-password retry, real signing, browser restart, fresh share isolation                                                  | Read-only chain responses are fixtures; no deployment or deposit             |
+| Page budget       | All curated asset/network IDs, exact ALGO threshold and one unit short, other account reserves, missing/frozen/short token holdings                                                             | Real SDK encoding; fixture account responses                                 |
+| Wallet settlement | Claim/refund, readiness and exact t0/t1 edges, recipient opt-in, zero/partial recipient ALGO, sponsor boundary and one unit short, dynamic fees, simulation/cancellation/storage/relay failures | Real construction and cryptography; controlled node and signing dependencies |
+| Resume/recovery   | No initial XMR wallet, first recovered wallet, explicit selection/reconnect, share-bound listing, restored completion, pruned/deleted history, duplicate recovery, encrypted backup             | Wallet/crypto and rendered-page tests; not one funded browser workflow       |
+| Real AVM          | Fresh zero-ALGO Xin, optional opt-in, treasury eligible/missing/frozen, Ali refund after opt-out, expired claim/punish, wrong-asset rollback, closing reserves                                  | Disposable ASA fixture contract; no Monero chain or browser                  |
+
+Funded two-browser ASA/XMR coverage is registered separately in the private
+repository's `e2e-ui` directory as `npm run test:browser:asa`. Its seven-case
+serial matrix passed using real disposable Localnet/Regtest chains, wallet
+approvals, exact token/ALGO accounting, XMR deposits, recovery/sweeps, app deletion,
+and both conditional fee-waiver branches. The contract is mechanically generated
+from production with one exact test ASA and a separate test treasury. Matching
+development-only wallet/page builds reject production mode and public chain
+identities; shipped allowlists and artifacts remain unchanged. This certifies the
+local fixture, not a Testnet USDC/XMR swap or public-chain readiness. See the
+private repository's `e2e-ui/BROWSER-SWAP.md` for commands and boundaries.
+
+That full workflow still needs cases without a pre-existing normal Monero wallet,
+plus restart/fault injection before and after each
+signing, journal-write, relay and confirmed-receipt boundary; two competing tabs;
+account/network changes during approvals; delayed/partial/immature XMR deposits;
+and sponsor depletion before deposit. Real Monero reorganizations, partitions and
+Firefox swap workflows remain separate gaps. Component and AVM passes do not
+certify those paths or beta release readiness.
+
 Install the npm dependencies before compiling or building:
 
 ```sh
