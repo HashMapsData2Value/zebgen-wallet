@@ -14,7 +14,7 @@ import {
   signRawTransactions,
 } from '../../algorand/wallet/algoWallet';
 import { loadAcceptedBitcoinSwap } from '../../wallet/swapHandshakeVault';
-import { decryptSeed, encryptSeed } from '../../wallet/seedVault';
+import { openRecord, sealRecord } from '../../wallet/seedVault';
 import {
   assertBitcoinDeploymentJournal as assertJournal,
   assertBitcoinDeploymentTransaction,
@@ -48,68 +48,32 @@ const journalKey = (agreement: BitcoinSwapAgreement) =>
   `leakswapBitcoinDeployment:${agreement.offer.payload.algoGenesisHash}:${bitcoinOfferDigest(agreement.offer.payload)}`;
 
 async function readJournal(key: string, secret: string): Promise<DeploymentJournal | null> {
-  const envelope = (await browser.storage.local.get(key))[key] as
-    | Record<string, unknown>
-    | undefined;
+  const envelope = (await browser.storage.local.get(key))[key];
   if (envelope === undefined) return null;
-  const bytes = (value: unknown, min: number, max = min): value is number[] =>
-    Array.isArray(value) &&
-    value.length >= min &&
-    value.length <= max &&
-    value.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255);
-  if (
-    !envelope ||
-    typeof envelope !== 'object' ||
-    Object.keys(envelope).sort().join(',') !== 'ciphertext,iv,salt,version' ||
-    envelope.version !== 1 ||
-    !bytes(envelope.ciphertext, 16, 50000) ||
-    !bytes(envelope.salt, 16) ||
-    !bytes(envelope.iv, 12)
-  )
-    throw new Error('Invalid encrypted Bitcoin deployment journal.');
-  const plaintext = await decryptSeed(
-    new Uint8Array(envelope.ciphertext).buffer,
+  const record = await openRecord<DeploymentJournal>(
+    envelope,
     secret,
-    new Uint8Array(envelope.salt),
-    new Uint8Array(envelope.iv),
+    'Invalid encrypted Bitcoin deployment journal.',
   );
-  try {
-    const record = JSON.parse(new TextDecoder().decode(plaintext)) as DeploymentJournal;
-    if (
-      !record ||
-      record.version !== 1 ||
-      Object.keys(record).sort().join(',') !==
-        (record.signed === undefined
-          ? 'agreementDigest,algoAddress,algoGenesisHash,origin,unsigned,version'
-          : 'agreementDigest,algoAddress,algoGenesisHash,origin,signed,unsigned,version') ||
-      typeof record.unsigned !== 'string' ||
-      record.unsigned.length > 20000 ||
-      (record.signed !== undefined &&
-        (typeof record.signed !== 'string' || record.signed.length > 20000)) ||
-      key !== `leakswapBitcoinDeployment:${record.algoGenesisHash}:${record.agreementDigest}`
-    )
-      throw new Error('Invalid Bitcoin deployment journal binding.');
-    return record;
-  } finally {
-    plaintext.fill(0);
-  }
+  if (
+    !record ||
+    record.version !== 1 ||
+    Object.keys(record).sort().join(',') !==
+      (record.signed === undefined
+        ? 'agreementDigest,algoAddress,algoGenesisHash,origin,unsigned,version'
+        : 'agreementDigest,algoAddress,algoGenesisHash,origin,signed,unsigned,version') ||
+    typeof record.unsigned !== 'string' ||
+    record.unsigned.length > 20000 ||
+    (record.signed !== undefined &&
+      (typeof record.signed !== 'string' || record.signed.length > 20000)) ||
+    key !== `leakswapBitcoinDeployment:${record.algoGenesisHash}:${record.agreementDigest}`
+  )
+    throw new Error('Invalid Bitcoin deployment journal binding.');
+  return record;
 }
 
 async function writeJournal(key: string, record: DeploymentJournal, secret: string) {
-  const plaintext = new TextEncoder().encode(JSON.stringify(record));
-  try {
-    const encrypted = await encryptSeed(plaintext, secret);
-    await browser.storage.local.set({
-      [key]: {
-        version: 1,
-        ciphertext: Array.from(new Uint8Array(encrypted.encryptedSeed)),
-        salt: Array.from(encrypted.salt),
-        iv: Array.from(encrypted.iv),
-      },
-    });
-  } finally {
-    plaintext.fill(0);
-  }
+  await browser.storage.local.set({ [key]: await sealRecord(record, secret) });
 }
 
 async function context(params: BitcoinDeploymentParams, secret: string, origin: string) {

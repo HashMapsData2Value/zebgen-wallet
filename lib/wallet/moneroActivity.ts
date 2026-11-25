@@ -1,5 +1,5 @@
 import type { MoneroNetworkConfig } from '../network/networks';
-import { decryptSeed, encryptSeed } from './seedVault';
+import { openRecord, sealRecord } from './seedVault';
 
 export interface ActivityScope {
   address: string;
@@ -78,20 +78,7 @@ export async function saveMoneroActivity(
 ): Promise<void> {
   const saved = metadata(activity);
   const key = (await scopePrefix(saved)) + (await digestKey(saved.hash));
-  const plaintext = new TextEncoder().encode(JSON.stringify(saved));
-  try {
-    const encrypted = await encryptSeed(plaintext, secret);
-    await storage.set({
-      [key]: {
-        version: 1,
-        ciphertext: Array.from(new Uint8Array(encrypted.encryptedSeed)),
-        salt: Array.from(encrypted.salt),
-        iv: Array.from(encrypted.iv),
-      },
-    });
-  } finally {
-    plaintext.fill(0);
-  }
+  await storage.set({ [key]: await sealRecord(saved, secret) });
 }
 
 export async function loadMoneroActivity(
@@ -105,45 +92,17 @@ export async function loadMoneroActivity(
     Object.entries(records)
       .filter(([key]) => key.startsWith(prefix))
       .map(async ([key, record]) => {
-        const envelope = record as {
-          version: number;
-          ciphertext: number[];
-          salt: number[];
-          iv: number[];
-        };
-        const bytes = (value: unknown): value is number[] =>
-          Array.isArray(value) &&
-          value.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255);
-        if (
-          !envelope ||
-          envelope.version !== 1 ||
-          !bytes(envelope.ciphertext) ||
-          !bytes(envelope.salt) ||
-          envelope.salt.length !== 16 ||
-          !bytes(envelope.iv) ||
-          envelope.iv.length !== 12
-        ) {
-          throw new Error('Invalid encrypted outgoing Monero activity.');
-        }
-        const plaintext = await decryptSeed(
-          new Uint8Array(envelope.ciphertext).buffer,
-          secret,
-          new Uint8Array(envelope.salt),
-          new Uint8Array(envelope.iv),
+        const activity = metadata(
+          await openRecord(record, secret, 'Invalid encrypted outgoing Monero activity.'),
         );
-        try {
-          const activity = metadata(JSON.parse(new TextDecoder().decode(plaintext)));
-          if (
-            activity.address !== scope.address ||
-            activity.network !== scope.network ||
-            activity.daemon !== scope.daemon ||
-            key !== prefix + (await digestKey(activity.hash))
-          )
-            throw new Error('Outgoing Monero activity scope mismatch.');
-          return activity;
-        } finally {
-          plaintext.fill(0);
-        }
+        if (
+          activity.address !== scope.address ||
+          activity.network !== scope.network ||
+          activity.daemon !== scope.daemon ||
+          key !== prefix + (await digestKey(activity.hash))
+        )
+          throw new Error('Outgoing Monero activity scope mismatch.');
+        return activity;
       }),
   );
   return activities.sort((first, second) => second.createdAt - first.createdAt);

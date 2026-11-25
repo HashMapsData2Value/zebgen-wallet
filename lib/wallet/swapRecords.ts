@@ -1,4 +1,4 @@
-import { decryptSeed, encryptSeed } from './seedVault.ts';
+import { openRecord, sealRecord } from './seedVault.ts';
 import { swapOrigin } from '../provider/swapOrigin.ts';
 import { requireCuratedAsset } from 'leakswap-utils/dist/algorandAssets.js';
 import {
@@ -173,36 +173,7 @@ async function readEncrypted(
 ): Promise<unknown> {
   const envelope = (await storage.get(key))[key];
   if (envelope === undefined) return null;
-  const encrypted = envelope as {
-    version: number;
-    ciphertext: number[];
-    salt: number[];
-    iv: number[];
-  };
-  const bytes = (value: unknown): value is number[] =>
-    Array.isArray(value) &&
-    value.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255);
-  if (
-    !encrypted ||
-    encrypted.version !== 1 ||
-    !bytes(encrypted.ciphertext) ||
-    !bytes(encrypted.salt) ||
-    encrypted.salt.length !== 16 ||
-    !bytes(encrypted.iv) ||
-    encrypted.iv.length !== 12
-  )
-    throw new Error('Invalid encrypted swap record.');
-  const plaintext = await decryptSeed(
-    new Uint8Array(encrypted.ciphertext).buffer,
-    secret,
-    new Uint8Array(encrypted.salt),
-    new Uint8Array(encrypted.iv),
-  );
-  try {
-    return JSON.parse(new TextDecoder().decode(plaintext));
-  } finally {
-    plaintext.fill(0);
-  }
+  return openRecord(envelope, secret, 'Invalid encrypted swap record.');
 }
 
 async function writeEncrypted(
@@ -211,20 +182,7 @@ async function writeEncrypted(
   value: unknown,
   secret: string,
 ): Promise<void> {
-  const plaintext = new TextEncoder().encode(JSON.stringify(value));
-  try {
-    const encrypted = await encryptSeed(plaintext, secret);
-    await storage.set({
-      [key]: {
-        version: 1,
-        ciphertext: Array.from(new Uint8Array(encrypted.encryptedSeed)),
-        salt: Array.from(encrypted.salt),
-        iv: Array.from(encrypted.iv),
-      },
-    });
-  } finally {
-    plaintext.fill(0);
-  }
+  await storage.set({ [key]: await sealRecord(value, secret) });
 }
 
 export async function saveSwapRecord(

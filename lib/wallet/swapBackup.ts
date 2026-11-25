@@ -1,4 +1,4 @@
-import { decryptSeed, encryptSeed } from './seedVault.ts';
+import { decryptSeed, openRecord, sealRecord, type SealedRecord } from './seedVault.ts';
 import type { ContextStorage } from './combinedAddressContext.ts';
 import { swapBackupAdapters as ADAPTERS } from '../chains/backupAdapters.ts';
 import type { SwapBackupAdapter } from '../chains/contracts.ts';
@@ -32,15 +32,8 @@ function validateDependencies(entries: [string, unknown][]): void {
   for (const adapter of ADAPTERS) adapter.validateDependencies?.(records);
 }
 
-interface Envelope {
-  version: 1;
-  ciphertext: number[];
-  salt: number[];
-  iv: number[];
-}
-
-function validateEnvelope(value: unknown): asserts value is Envelope {
-  const envelope = value as Envelope | null;
+function validateEnvelope(value: unknown): asserts value is SealedRecord {
+  const envelope = value as SealedRecord | null;
   const bytes = (input: unknown): input is number[] =>
     Array.isArray(input) &&
     input.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255);
@@ -56,21 +49,6 @@ function validateEnvelope(value: unknown): asserts value is Envelope {
     envelope.iv.length !== 12
   )
     throw new Error('Invalid encrypted swap backup record.');
-}
-
-async function seal(value: unknown, secret: string): Promise<Envelope> {
-  const plaintext = new TextEncoder().encode(JSON.stringify(value));
-  try {
-    const encrypted = await encryptSeed(plaintext, secret);
-    return {
-      version: 1,
-      ciphertext: Array.from(new Uint8Array(encrypted.encryptedSeed)),
-      salt: Array.from(encrypted.salt),
-      iv: Array.from(encrypted.iv),
-    };
-  } finally {
-    plaintext.fill(0);
-  }
 }
 
 async function open(value: unknown, secret: string): Promise<unknown> {
@@ -107,7 +85,9 @@ export async function exportSwapBackup(
   if (keys.length > MAX_RECORDS) throw new Error('Too many swap records for this backup format.');
   const entries: [string, unknown][] = [];
   for (const key of keys) {
-    const value = plaintextRecord(key) ? stored[key] : await open(stored[key], walletSecret);
+    const value = plaintextRecord(key)
+      ? stored[key]
+      : await openRecord(stored[key], walletSecret, 'Invalid encrypted swap backup record.');
     validateEntry(key, value);
     entries.push([key, value]);
   }
@@ -119,7 +99,7 @@ export async function exportSwapBackup(
     format: FORMAT,
     version: 1,
     kdf: 'PBKDF2-SHA256-600000',
-    envelope: await seal(payload, backupPassword),
+    envelope: await sealRecord(payload, backupPassword),
   });
 }
 
@@ -163,7 +143,7 @@ export async function restoreSwapBackup(
   validateDependencies(entries);
   const restored: Record<string, unknown> = {};
   for (const [key, value] of entries) {
-    restored[key] = plaintextRecord(key) ? value : await seal(value, walletSecret);
+    restored[key] = plaintextRecord(key) ? value : await sealRecord(value, walletSecret);
   }
   return navigator.locks.request('leakswap-backup-restore', async () => {
     if (Object.keys(await storage.get(null)).some(allowedKey))

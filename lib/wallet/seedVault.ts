@@ -73,7 +73,7 @@ const byteArray = (value: unknown, min: number, max: number): value is number[] 
   Array.isArray(value) &&
   value.length >= min &&
   value.length <= max &&
-  value.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255);
+  Array.from(value).every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255);
 
 export async function sealRecord(value: unknown, secret: string): Promise<SealedRecord> {
   const plaintext = new TextEncoder().encode(JSON.stringify(value));
@@ -102,7 +102,7 @@ export async function openRecord<T>(
     Array.isArray(sealed) ||
     Object.keys(sealed).sort().join(',') !== 'ciphertext,iv,salt,version' ||
     sealed.version !== 1 ||
-    !byteArray(sealed.ciphertext, 16, 4_000_000) ||
+    !byteArray(sealed.ciphertext, 16, 8_000_000) ||
     !byteArray(sealed.salt, 16, 16) ||
     !byteArray(sealed.iv, 12, 12)
   )

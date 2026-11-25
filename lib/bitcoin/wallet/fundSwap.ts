@@ -9,7 +9,7 @@ import {
   deriveActiveSeedAlgoAddressAtIndex,
   signRawTransactions,
 } from '../../algorand/wallet/algoWallet';
-import { decryptSeed, encryptSeed } from '../../wallet/seedVault';
+import { openRecord, sealRecord } from '../../wallet/seedVault';
 import { loadConfirmedBitcoinDeployment } from './deploySwap';
 import { assertBitcoinSwapApplication } from '../deployment';
 import {
@@ -54,53 +54,17 @@ const keyFor = (
   `${phase === 'initialize' ? 'leakswapBitcoinInitialization' : 'leakswapBitcoinFunding'}:${agreement.offer.payload.algoGenesisHash}:${digest}`;
 
 async function readJournal(key: string, secret: string): Promise<BitcoinFundingJournal | null> {
-  const envelope = (await browser.storage.local.get(key))[key] as
-    | Record<string, unknown>
-    | undefined;
+  const envelope = (await browser.storage.local.get(key))[key];
   if (envelope === undefined) return null;
-  const bytes = (value: unknown, min: number, max = min): value is number[] =>
-    Array.isArray(value) &&
-    value.length >= min &&
-    value.length <= max &&
-    value.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255);
-  if (
-    !envelope ||
-    typeof envelope !== 'object' ||
-    Object.keys(envelope).sort().join(',') !== 'ciphertext,iv,salt,version' ||
-    envelope.version !== 1 ||
-    !bytes(envelope.ciphertext, 16, 100000) ||
-    !bytes(envelope.salt, 16) ||
-    !bytes(envelope.iv, 12)
-  )
-    throw new Error('Invalid encrypted Bitcoin funding journal.');
-  const plaintext = await decryptSeed(
-    new Uint8Array(envelope.ciphertext).buffer,
+  return openRecord<BitcoinFundingJournal>(
+    envelope,
     secret,
-    new Uint8Array(envelope.salt),
-    new Uint8Array(envelope.iv),
+    'Invalid encrypted Bitcoin funding journal.',
   );
-  try {
-    return JSON.parse(new TextDecoder().decode(plaintext)) as BitcoinFundingJournal;
-  } finally {
-    plaintext.fill(0);
-  }
 }
 
 async function writeJournal(key: string, record: BitcoinFundingJournal, secret: string) {
-  const plaintext = new TextEncoder().encode(JSON.stringify(record));
-  try {
-    const encrypted = await encryptSeed(plaintext, secret);
-    await browser.storage.local.set({
-      [key]: {
-        version: 1,
-        ciphertext: Array.from(new Uint8Array(encrypted.encryptedSeed)),
-        salt: Array.from(encrypted.salt),
-        iv: Array.from(encrypted.iv),
-      },
-    });
-  } finally {
-    plaintext.fill(0);
-  }
+  await browser.storage.local.set({ [key]: await sealRecord(record, secret) });
 }
 
 async function context(params: BitcoinFundingParams, secret: string, origin: string) {

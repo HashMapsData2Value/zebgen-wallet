@@ -40,7 +40,7 @@ import {
   combineSecp256k1PublicKeys,
 } from 'leakswap-utils/dist/secp256k1.js';
 import { storeBitcoinSwapShare, unlockBitcoinSwapShare } from './bitcoinSwapShareVault';
-import { encryptSeed, decryptSeed } from './seedVault';
+import { openRecord, sealRecord } from './seedVault';
 import { reserveSwapKey } from './swapKeyUse';
 import { currentRestoreHeight } from '../monero/restoreHeight';
 import {
@@ -147,20 +147,7 @@ export async function resolveSwapWalletId(
 }
 
 async function persist(key: string, value: unknown, secret: string) {
-  const bytes = new TextEncoder().encode(JSON.stringify(value));
-  try {
-    const encrypted = await encryptSeed(bytes, secret);
-    await browser.storage.local.set({
-      [key]: {
-        version: 1,
-        ciphertext: Array.from(new Uint8Array(encrypted.encryptedSeed)),
-        salt: Array.from(encrypted.salt),
-        iv: Array.from(encrypted.iv),
-      },
-    });
-  } finally {
-    bytes.fill(0);
-  }
+  await browser.storage.local.set({ [key]: await sealRecord(value, secret) });
 }
 
 export type BitcoinInviteTerms = Pick<
@@ -196,52 +183,26 @@ async function readBitcoinHandshakeRecord(
   key: string,
   secret: string,
 ): Promise<SavedBitcoinHandshake | null> {
-  const value = (await browser.storage.local.get(key))[key] as Record<string, unknown> | undefined;
+  const value = (await browser.storage.local.get(key))[key];
   if (value === undefined) return null;
-  const bytes = (input: unknown): input is number[] =>
-    Array.isArray(input) &&
-    input.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255);
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    Array.isArray(value) ||
-    Object.keys(value).sort().join(',') !== 'ciphertext,iv,salt,version' ||
-    value.version !== 1 ||
-    !bytes(value.ciphertext) ||
-    value.ciphertext.length < 16 ||
-    value.ciphertext.length > 24000 ||
-    !bytes(value.salt) ||
-    value.salt.length !== 16 ||
-    !bytes(value.iv) ||
-    value.iv.length !== 12
-  )
-    throw new Error('Invalid saved Bitcoin handshake.');
-  const plaintext = await decryptSeed(
-    new Uint8Array(value.ciphertext).buffer,
+  const record = await openRecord<SavedBitcoinHandshake>(
+    value,
     secret,
-    new Uint8Array(value.salt),
-    new Uint8Array(value.iv),
+    'Invalid saved Bitcoin handshake.',
   );
-  try {
-    const record = JSON.parse(
-      new TextDecoder('utf-8', { fatal: true }).decode(plaintext),
-    ) as SavedBitcoinHandshake;
-    if (
-      !record ||
-      record.version !== 1 ||
-      Object.keys(record).sort().join(',') !==
-        (record.acceptance ? 'acceptance,offer,origin,version' : 'offer,origin,version') ||
-      swapOrigin(record.origin) !== record.origin
-    )
-      throw new Error('Invalid saved Bitcoin handshake context.');
-    verifyBitcoinHandshake(record.offer);
-    if (record.offer.kind !== 'bitcoin-invite') throw new Error('Invalid saved Bitcoin offer.');
-    if (record.acceptance)
-      verifyBitcoinSwapAgreement({ offer: record.offer, acceptance: record.acceptance });
-    return record;
-  } finally {
-    plaintext.fill(0);
-  }
+  if (
+    !record ||
+    record.version !== 1 ||
+    Object.keys(record).sort().join(',') !==
+      (record.acceptance ? 'acceptance,offer,origin,version' : 'offer,origin,version') ||
+    swapOrigin(record.origin) !== record.origin
+  )
+    throw new Error('Invalid saved Bitcoin handshake context.');
+  verifyBitcoinHandshake(record.offer);
+  if (record.offer.kind !== 'bitcoin-invite') throw new Error('Invalid saved Bitcoin offer.');
+  if (record.acceptance)
+    verifyBitcoinSwapAgreement({ offer: record.offer, acceptance: record.acceptance });
+  return record;
 }
 
 export async function createBitcoinSwapInvite(
@@ -619,61 +580,40 @@ export async function confirmSwapAcceptance(link: string, secret: string) {
   for (const key of Object.keys(entries).filter(
     (key) => key.startsWith(prefix) && key.endsWith(':invite'),
   )) {
-    const envelope = entries[key] as {
+    const record = await openRecord<{
       version: number;
-      ciphertext: number[];
-      salt: number[];
-      iv: number[];
-    };
-    if (envelope.version !== 1) throw new Error('Unsupported stored handshake version.');
-    const plaintext = await decryptSeed(
-      new Uint8Array(envelope.ciphertext).buffer,
-      secret,
-      new Uint8Array(envelope.salt),
-      new Uint8Array(envelope.iv),
-    );
-    try {
-      const record = JSON.parse(new TextDecoder().decode(plaintext)) as {
-        version: number;
-        walletId: number;
-        offer: SignedOffer;
-        origin?: string;
-      };
-      if (record.version !== 1) continue;
-      const offer = record.offer;
-      if ((await offerDigest(offer.payload)) !== acceptance.payload.offerDigest) continue;
-      const material = await unlockSwapShare(
-        record.walletId,
-        secret,
-        owner.settings.monero.network,
-      );
-      await verifyHandshake(offer, algosdk.decodeAddress(owner.algoAddress).publicKey);
-      if (
-        key !== `${prefix}${offer.payload.offerId}:invite` ||
-        offer.payload.aliAlgoAddress !== owner.algoAddress ||
-        offer.payload.algoGenesisHash !== owner.genesisHash ||
-        offer.payload.moneroNetwork !== owner.settings.monero.network ||
-        offer.payload.aliPublicSpendKey !== material.publicSpendKey ||
-        offer.payload.aliPrivateViewKey !== material.privateViewKey
-      ) {
-        throw new Error('Saved offer no longer matches the active wallets and networks.');
-      }
-      assertSwapFundingTime(offer.payload, Number((await owner.algod.status().do()).lastRound));
-      await persist(
-        `${prefix}${offer.payload.offerId}:accepted`,
-        {
-          version: 1,
-          walletId: record.walletId,
-          offer,
-          acceptance,
-          ...(record.origin ? { origin: swapOrigin(record.origin) } : {}),
-        },
-        secret,
-      );
-      return { offer, acceptance };
-    } finally {
-      plaintext.fill(0);
+      walletId: number;
+      offer: SignedOffer;
+      origin?: string;
+    }>(entries[key], secret, 'Unsupported stored handshake version.');
+    if (record.version !== 1) continue;
+    const offer = record.offer;
+    if ((await offerDigest(offer.payload)) !== acceptance.payload.offerDigest) continue;
+    const material = await unlockSwapShare(record.walletId, secret, owner.settings.monero.network);
+    await verifyHandshake(offer, algosdk.decodeAddress(owner.algoAddress).publicKey);
+    if (
+      key !== `${prefix}${offer.payload.offerId}:invite` ||
+      offer.payload.aliAlgoAddress !== owner.algoAddress ||
+      offer.payload.algoGenesisHash !== owner.genesisHash ||
+      offer.payload.moneroNetwork !== owner.settings.monero.network ||
+      offer.payload.aliPublicSpendKey !== material.publicSpendKey ||
+      offer.payload.aliPrivateViewKey !== material.privateViewKey
+    ) {
+      throw new Error('Saved offer no longer matches the active wallets and networks.');
     }
+    assertSwapFundingTime(offer.payload, Number((await owner.algod.status().do()).lastRound));
+    await persist(
+      `${prefix}${offer.payload.offerId}:accepted`,
+      {
+        version: 1,
+        walletId: record.walletId,
+        offer,
+        acceptance,
+        ...(record.origin ? { origin: swapOrigin(record.origin) } : {}),
+      },
+      secret,
+    );
+    return { offer, acceptance };
   }
   throw new Error('No matching saved offer for this acceptance and the active wallets.');
 }
@@ -686,68 +626,48 @@ export async function loadAcceptedSwap(digest: string, secret: string): Promise<
   for (const key of Object.keys(entries).filter(
     (key) => key.startsWith(prefix) && (key.endsWith(':accept') || key.endsWith(':accepted')),
   )) {
-    const envelope = entries[key] as {
-      version: number;
-      ciphertext: number[];
-      salt: number[];
-      iv: number[];
-    };
-    if (!envelope || envelope.version !== 1) throw new Error('Invalid saved agreement.');
-    const plaintext = await decryptSeed(
-      new Uint8Array(envelope.ciphertext).buffer,
+    const record = await openRecord<SwapAgreement & { version: number; walletId: number }>(
+      entries[key],
       secret,
-      new Uint8Array(envelope.salt),
-      new Uint8Array(envelope.iv),
+      'Invalid saved agreement.',
     );
-    try {
-      const record = JSON.parse(new TextDecoder().decode(plaintext)) as SwapAgreement & {
-        version: number;
-        walletId: number;
-      };
-      if (record.version !== 1 || (await offerDigest(record.offer.payload)) !== digest) continue;
-      const material = await unlockSwapShare(
-        record.walletId,
+    if (record.version !== 1 || (await offerDigest(record.offer.payload)) !== digest) continue;
+    const material = await unlockSwapShare(record.walletId, secret, owner.settings.monero.network);
+    if (
+      (await findSwapShare(
+        {
+          digest,
+          genesisHash: owner.genesisHash,
+          algoAddress: owner.algoAddress,
+          network: owner.settings.monero.network,
+        },
         secret,
-        owner.settings.monero.network,
-      );
-      if (
-        (await findSwapShare(
-          {
-            digest,
-            genesisHash: owner.genesisHash,
-            algoAddress: owner.algoAddress,
-            network: owner.settings.monero.network,
-          },
-          secret,
-        )) !== record.walletId
-      )
-        throw new Error('Share does not match the saved agreement.');
-      await verifySwapAgreement(
-        record,
-        algosdk.decodeAddress(record.offer.payload.aliAlgoAddress).publicKey,
-        algosdk.decodeAddress(record.acceptance.payload.xinAlgoAddress).publicKey,
-      );
-      const ali = owner.algoAddress === record.offer.payload.aliAlgoAddress;
-      const publicSpendKey = ali
-        ? record.offer.payload.aliPublicSpendKey
-        : record.acceptance.payload.xinPublicSpendKey;
-      const privateViewKey = ali
-        ? record.offer.payload.aliPrivateViewKey
-        : record.acceptance.payload.xinPrivateViewKey;
-      if (
-        (!ali && owner.algoAddress !== record.acceptance.payload.xinAlgoAddress) ||
-        record.offer.payload.algoGenesisHash !== owner.genesisHash ||
-        record.offer.payload.moneroNetwork !== owner.settings.monero.network ||
-        publicSpendKey !== material.publicSpendKey ||
-        privateViewKey !== material.privateViewKey ||
-        key !== `${prefix}${record.offer.payload.offerId}:${ali ? 'accepted' : 'accept'}`
-      )
-        throw new Error('Agreement does not match the active wallets and networks.');
-      await reserveKeys(material.publicSpendKey, digest, secret);
-      return { offer: record.offer, acceptance: record.acceptance };
-    } finally {
-      plaintext.fill(0);
-    }
+      )) !== record.walletId
+    )
+      throw new Error('Share does not match the saved agreement.');
+    await verifySwapAgreement(
+      record,
+      algosdk.decodeAddress(record.offer.payload.aliAlgoAddress).publicKey,
+      algosdk.decodeAddress(record.acceptance.payload.xinAlgoAddress).publicKey,
+    );
+    const ali = owner.algoAddress === record.offer.payload.aliAlgoAddress;
+    const publicSpendKey = ali
+      ? record.offer.payload.aliPublicSpendKey
+      : record.acceptance.payload.xinPublicSpendKey;
+    const privateViewKey = ali
+      ? record.offer.payload.aliPrivateViewKey
+      : record.acceptance.payload.xinPrivateViewKey;
+    if (
+      (!ali && owner.algoAddress !== record.acceptance.payload.xinAlgoAddress) ||
+      record.offer.payload.algoGenesisHash !== owner.genesisHash ||
+      record.offer.payload.moneroNetwork !== owner.settings.monero.network ||
+      publicSpendKey !== material.publicSpendKey ||
+      privateViewKey !== material.privateViewKey ||
+      key !== `${prefix}${record.offer.payload.offerId}:${ali ? 'accepted' : 'accept'}`
+    )
+      throw new Error('Agreement does not match the active wallets and networks.');
+    await reserveKeys(material.publicSpendKey, digest, secret);
+    return { offer: record.offer, acceptance: record.acceptance };
   }
   throw new Error('No accepted agreement saved for the active wallets.');
 }
@@ -756,29 +676,18 @@ async function reserveKeys(publicSpendKey: string, digest: string, secret: strin
   await navigator.locks.request('leakswap-single-use-keys', async () => {
     const entries = await browser.storage.local.get(null);
     for (const key of Object.keys(entries).filter((key) => key.startsWith('leakswapHandshake:'))) {
-      const encrypted = entries[key] as { ciphertext: number[]; salt: number[]; iv: number[] };
-      const plaintext = await decryptSeed(
-        new Uint8Array(encrypted.ciphertext).buffer,
+      const record = await openRecord<{ offer: SignedOffer; acceptance?: SignedAcceptance }>(
+        entries[key],
         secret,
-        new Uint8Array(encrypted.salt),
-        new Uint8Array(encrypted.iv),
       );
-      try {
-        const record = JSON.parse(new TextDecoder().decode(plaintext)) as {
-          offer: SignedOffer;
-          acceptance?: SignedAcceptance;
-        };
-        if (
-          (record.offer.payload.aliPublicSpendKey === publicSpendKey ||
-            record.acceptance?.payload.xinPublicSpendKey === publicSpendKey) &&
-          (await offerDigest(record.offer.payload)) !== digest
-        )
-          throw new Error(
-            'These Monero keys have already been used for another offer. Select a fresh dedicated Monero wallet in Zebgen.',
-          );
-      } finally {
-        plaintext.fill(0);
-      }
+      if (
+        (record.offer.payload.aliPublicSpendKey === publicSpendKey ||
+          record.acceptance?.payload.xinPublicSpendKey === publicSpendKey) &&
+        (await offerDigest(record.offer.payload)) !== digest
+      )
+        throw new Error(
+          'These Monero keys have already been used for another offer. Select a fresh dedicated Monero wallet in Zebgen.',
+        );
     }
     await reserveSwapKey(browser.storage.local, publicSpendKey, digest);
   });

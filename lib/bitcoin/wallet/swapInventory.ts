@@ -1,7 +1,7 @@
 import { browser } from 'wxt/browser';
 import { Transaction as BitcoinTransaction } from '@scure/btc-signer';
 import { hexToBytes } from '@noble/hashes/utils.js';
-import { decryptSeed } from '../../wallet/seedVault';
+import { openRecord } from '../../wallet/seedVault';
 import { swapOrigin } from '../../provider/swapOrigin';
 import {
   bitcoinOfferDigest,
@@ -34,35 +34,14 @@ export interface SavedBitcoinSwap {
 }
 
 async function readRecord(value: unknown, secret: string): Promise<Record<string, unknown>> {
-  const envelope = value as { version: number; ciphertext: number[]; salt: number[]; iv: number[] };
-  const bytes = (entry: unknown, min: number, max = min): entry is number[] =>
-    Array.isArray(entry) &&
-    entry.length >= min &&
-    entry.length <= max &&
-    entry.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255);
-  if (
-    !envelope ||
-    Object.keys(envelope).sort().join(',') !== 'ciphertext,iv,salt,version' ||
-    envelope.version !== 1 ||
-    !bytes(envelope.ciphertext, 16, 8_000_000) ||
-    !bytes(envelope.salt, 16) ||
-    !bytes(envelope.iv, 12)
-  )
-    throw new Error('Invalid encrypted Bitcoin swap inventory record.');
-  const plaintext = await decryptSeed(
-    new Uint8Array(envelope.ciphertext).buffer,
+  const record = await openRecord<Record<string, unknown>>(
+    value,
     secret,
-    new Uint8Array(envelope.salt),
-    new Uint8Array(envelope.iv),
+    'Invalid encrypted Bitcoin swap inventory record.',
   );
-  try {
-    const record = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(plaintext));
-    if (!record || typeof record !== 'object' || Array.isArray(record))
-      throw new Error('Invalid Bitcoin swap inventory record.');
-    return record;
-  } finally {
-    plaintext.fill(0);
-  }
+  if (!record || typeof record !== 'object' || Array.isArray(record))
+    throw new Error('Invalid Bitcoin swap inventory record.');
+  return record;
 }
 
 export async function listSavedBitcoinSwaps(secret: string): Promise<SavedBitcoinSwap[]> {

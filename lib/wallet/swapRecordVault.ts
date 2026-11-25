@@ -40,7 +40,7 @@ import {
   type SignedTransactionRecord,
   type SwapRecord,
 } from './swapRecords';
-import { decryptSeed, encryptSeed } from './seedVault';
+import { openRecord, sealRecord } from './seedVault';
 import {
   reserveAgreementUse,
   type AgreementUse,
@@ -61,54 +61,10 @@ async function reserveUse(
       read: async (key) => {
         const envelope = (await browser.storage.local.get(key))[key];
         if (envelope === undefined) return null;
-        const encrypted = envelope as {
-          version: number;
-          ciphertext: number[];
-          salt: number[];
-          iv: number[];
-        };
-        const bytes = (value: unknown): value is number[] =>
-          Array.isArray(value) &&
-          value.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255);
-        if (
-          !encrypted ||
-          encrypted.version !== 1 ||
-          !bytes(encrypted.ciphertext) ||
-          encrypted.ciphertext.length < 16 ||
-          !bytes(encrypted.salt) ||
-          encrypted.salt.length !== 16 ||
-          !bytes(encrypted.iv) ||
-          encrypted.iv.length !== 12
-        ) {
-          throw new Error('Invalid encrypted agreement use record.');
-        }
-        const plaintext = await decryptSeed(
-          new Uint8Array(encrypted.ciphertext).buffer,
-          secret,
-          new Uint8Array(encrypted.salt),
-          new Uint8Array(encrypted.iv),
-        );
-        try {
-          return JSON.parse(new TextDecoder().decode(plaintext));
-        } finally {
-          plaintext.fill(0);
-        }
+        return openRecord(envelope, secret, 'Invalid encrypted agreement use record.');
       },
       write: async (key, record) => {
-        const plaintext = new TextEncoder().encode(JSON.stringify(record));
-        try {
-          const encrypted = await encryptSeed(plaintext, secret);
-          await browser.storage.local.set({
-            [key]: {
-              version: 1,
-              ciphertext: Array.from(new Uint8Array(encrypted.encryptedSeed)),
-              salt: Array.from(encrypted.salt),
-              iv: Array.from(encrypted.iv),
-            },
-          });
-        } finally {
-          plaintext.fill(0);
-        }
+        await browser.storage.local.set({ [key]: await sealRecord(record, secret) });
       },
       savedAppIds: async (binding) =>
         (await listSwapRecords(browser.storage.local, secret))

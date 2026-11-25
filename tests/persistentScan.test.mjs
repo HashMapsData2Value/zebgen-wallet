@@ -3,7 +3,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
-import { encryptSeed, decryptSeed } from '../lib/wallet/seedVault.ts';
+import { openRecord, sealRecord } from '../lib/wallet/seedVault.ts';
 
 function load(path, dependencies) {
   const exports = {};
@@ -39,7 +39,7 @@ test('scan checkpoint encrypts output state, survives reopening and rejects othe
         },
       },
     },
-    './seedVault': { encryptSeed, decryptSeed },
+    './seedVault': { openRecord, sealRecord },
   };
   const api = load('../lib/wallet/moneroScanCheckpoint.ts', dependencies);
   const checkpoint = { version: 1, nextHeight: 1234, outputs: [{ output: 'sensitive-output' }] };

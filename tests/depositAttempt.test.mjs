@@ -39,7 +39,7 @@ function fixture({ lockUnavailable = false, writeFails = false } = {}) {
         compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
       },
     ).outputText,
-    { exports: seedVault, crypto: webcrypto, TextEncoder, Uint8Array, ArrayBuffer },
+    { exports: seedVault, crypto: webcrypto, TextEncoder, TextDecoder, Uint8Array, ArrayBuffer },
   );
   const open = () => {
     const api = {};

@@ -1,5 +1,5 @@
 import { browser } from 'wxt/browser';
-import { decryptSeed, encryptSeed } from './seedVault';
+import { openRecord, sealRecord } from './seedVault';
 
 export interface MoneroBalanceCheckpoint {
   balanceAtomic: string;
@@ -131,32 +131,14 @@ function metadata(value: unknown): MoneroBalanceCheckpoint {
   };
 }
 
-function bytes(value: unknown): value is number[] {
-  return (
-    Array.isArray(value) &&
-    Array.from(value).every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255)
-  );
-}
-
 export async function saveBalanceCheckpoint(
   key: string,
   checkpoint: MoneroBalanceCheckpoint,
   secret: string,
 ): Promise<void> {
-  const plaintext = new TextEncoder().encode(JSON.stringify(metadata(checkpoint)));
-  try {
-    const encrypted = await encryptSeed(plaintext, secret);
-    await browser.storage.local.set({
-      [await storageKey(key)]: {
-        version: 1,
-        ciphertext: Array.from(new Uint8Array(encrypted.encryptedSeed)),
-        salt: Array.from(encrypted.salt),
-        iv: Array.from(encrypted.iv),
-      },
-    });
-  } finally {
-    plaintext.fill(0);
-  }
+  await browser.storage.local.set({
+    [await storageKey(key)]: await sealRecord(metadata(checkpoint), secret),
+  });
 }
 
 export async function loadBalanceCheckpoint(
@@ -164,31 +146,7 @@ export async function loadBalanceCheckpoint(
   secret: string,
 ): Promise<MoneroBalanceCheckpoint | null> {
   const persistedKey = await storageKey(key);
-  const stored = (await browser.storage.local.get(persistedKey))[persistedKey] as
-    | { version: number; ciphertext: number[]; salt: number[]; iv: number[] }
-    | undefined;
+  const stored = (await browser.storage.local.get(persistedKey))[persistedKey];
   if (stored === undefined) return null;
-  if (
-    !stored ||
-    stored.version !== 1 ||
-    !bytes(stored.ciphertext) ||
-    stored.ciphertext.length < 16 ||
-    !bytes(stored.salt) ||
-    stored.salt.length !== 16 ||
-    !bytes(stored.iv) ||
-    stored.iv.length !== 12
-  ) {
-    throw new Error('Invalid saved Monero balance envelope.');
-  }
-  const plaintext = await decryptSeed(
-    new Uint8Array(stored.ciphertext).buffer,
-    secret,
-    new Uint8Array(stored.salt),
-    new Uint8Array(stored.iv),
-  );
-  try {
-    return metadata(JSON.parse(new TextDecoder().decode(plaintext)));
-  } finally {
-    plaintext.fill(0);
-  }
+  return metadata(await openRecord(stored, secret, 'Invalid saved Monero balance envelope.'));
 }

@@ -1,4 +1,4 @@
-import { decryptSeed, encryptSeed } from './seedVault';
+import { openRecord, sealRecord } from './seedVault';
 import type { ActivityStorage } from './moneroActivity';
 
 export interface DepositBinding {
@@ -36,38 +36,22 @@ export async function loadDepositAttempt(
   secret: string,
 ): Promise<DepositAttempt | null> {
   const key = await attemptKey(binding);
-  const record = (await storage.get(key))[key] as
-    | { version: number; ciphertext: number[]; salt: number[]; iv: number[] }
-    | undefined;
+  const record = (await storage.get(key))[key];
   if (record === undefined) return null;
-  if (
-    record.version !== 1 ||
-    !Array.isArray(record.ciphertext) ||
-    !Array.isArray(record.salt) ||
-    !Array.isArray(record.iv)
-  ) {
-    throw new Error('Invalid deposit attempt journal. Do not deposit again.');
-  }
-  const plaintext = await decryptSeed(
-    new Uint8Array(record.ciphertext).buffer,
+  const attempt = await openRecord<DepositAttempt>(
+    record,
     secret,
-    new Uint8Array(record.salt),
-    new Uint8Array(record.iv),
+    'Invalid deposit attempt journal. Do not deposit again.',
   );
-  try {
-    const attempt = JSON.parse(new TextDecoder().decode(plaintext)) as DepositAttempt;
-    if (
-      (await attemptKey(attempt.binding)) !== key ||
-      !/^[a-f0-9]{64}$/i.test(attempt.hash) ||
-      !/^\d+$/.test(attempt.amountAtomic) ||
-      !/^\d+$/.test(attempt.feeAtomic) ||
-      !['relaying', 'submitted', 'unknown'].includes(attempt.state)
-    )
-      throw new Error('Invalid deposit attempt journal. Do not deposit again.');
-    return attempt;
-  } finally {
-    plaintext.fill(0);
-  }
+  if (
+    (await attemptKey(attempt.binding)) !== key ||
+    !/^[a-f0-9]{64}$/i.test(attempt.hash) ||
+    !/^\d+$/.test(attempt.amountAtomic) ||
+    !/^\d+$/.test(attempt.feeAtomic) ||
+    !['relaying', 'submitted', 'unknown'].includes(attempt.state)
+  )
+    throw new Error('Invalid deposit attempt journal. Do not deposit again.');
+  return attempt;
 }
 
 async function save(
@@ -75,20 +59,7 @@ async function save(
   attempt: DepositAttempt,
   secret: string,
 ): Promise<void> {
-  const plaintext = new TextEncoder().encode(JSON.stringify(attempt));
-  try {
-    const encrypted = await encryptSeed(plaintext, secret);
-    await storage.set({
-      [await attemptKey(attempt.binding)]: {
-        version: 1,
-        ciphertext: Array.from(new Uint8Array(encrypted.encryptedSeed)),
-        salt: Array.from(encrypted.salt),
-        iv: Array.from(encrypted.iv),
-      },
-    });
-  } finally {
-    plaintext.fill(0);
-  }
+  await storage.set({ [await attemptKey(attempt.binding)]: await sealRecord(attempt, secret) });
 }
 
 export async function reserveDepositAttempt(

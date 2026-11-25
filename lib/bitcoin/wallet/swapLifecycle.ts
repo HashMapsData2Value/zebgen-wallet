@@ -44,7 +44,7 @@ import {
   signBitcoinPayment,
   type BitcoinPaymentReview,
 } from '../transactions';
-import { decryptSeed, encryptSeed } from '../../wallet/seedVault';
+import { openRecord, sealRecord } from '../../wallet/seedVault';
 import { createConfiguredBitcoinCore, getBitcoinCoreSettings } from '../core/connection';
 import type { BitcoinCore } from '../core/client';
 import { getBitcoinBackend, getBitcoinEndpoint } from '../networkConnection';
@@ -367,48 +367,24 @@ async function readJournal(
     origin: owner.site,
     appId: owner.params.appId,
   };
-  const envelope = (await browser.storage.local.get(journalKey(owner)))[journalKey(owner)] as
-    | Record<string, unknown>
-    | undefined;
+  const envelope = (await browser.storage.local.get(journalKey(owner)))[journalKey(owner)];
   if (envelope === undefined) return binding;
-  const bytes = (value: unknown, min: number, max = min): value is number[] =>
-    Array.isArray(value) &&
-    value.length >= min &&
-    value.length <= max &&
-    value.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255);
-  if (
-    !envelope ||
-    Object.keys(envelope).sort().join(',') !== 'ciphertext,iv,salt,version' ||
-    envelope.version !== 1 ||
-    !bytes(envelope.ciphertext, 16, 8_000_000) ||
-    !bytes(envelope.iv, 12) ||
-    !bytes(envelope.salt, 16)
-  )
-    throw new Error('Invalid encrypted Bitcoin lifecycle journal.');
-  const plaintext = await decryptSeed(
-    new Uint8Array(envelope.ciphertext).buffer,
+  const saved = await openRecord<LifecycleJournal>(
+    envelope,
     secret,
-    new Uint8Array(envelope.salt),
-    new Uint8Array(envelope.iv),
+    'Invalid encrypted Bitcoin lifecycle journal.',
   );
-  try {
-    const saved = JSON.parse(
-      new TextDecoder('utf-8', { fatal: true }).decode(plaintext),
-    ) as LifecycleJournal;
-    if (saved.control && ['claim', 'refund'].includes(owner.params.action))
-      throw new Error(
-        'Recovered Bitcoin is retained under this key. Revealing your share is forbidden.',
-      );
-    return assertBitcoinLifecycleJournal(
-      saved,
-      owner.agreement,
-      owner.site,
-      owner.algoAddress,
-      BigInt(owner.params.appId),
+  if (saved.control && ['claim', 'refund'].includes(owner.params.action))
+    throw new Error(
+      'Recovered Bitcoin is retained under this key. Revealing your share is forbidden.',
     );
-  } finally {
-    plaintext.fill(0);
-  }
+  return assertBitcoinLifecycleJournal(
+    saved,
+    owner.agreement,
+    owner.site,
+    owner.algoAddress,
+    BigInt(owner.params.appId),
+  );
 }
 
 async function writeJournal(
@@ -416,20 +392,7 @@ async function writeJournal(
   journal: LifecycleJournal,
   secret: string,
 ) {
-  const plaintext = new TextEncoder().encode(JSON.stringify(journal));
-  try {
-    const sealed = await encryptSeed(plaintext, secret);
-    await browser.storage.local.set({
-      [journalKey(owner)]: {
-        version: 1,
-        ciphertext: Array.from(new Uint8Array(sealed.encryptedSeed)),
-        salt: Array.from(sealed.salt),
-        iv: Array.from(sealed.iv),
-      },
-    });
-  } finally {
-    plaintext.fill(0);
-  }
+  await browser.storage.local.set({ [journalKey(owner)]: await sealRecord(journal, secret) });
 }
 
 async function assertPrepared(prepared: PreparedBitcoinLifecycle, secret: string, origin: string) {

@@ -1,5 +1,5 @@
 import type { MoneroNetworkId } from '../network/networks';
-import { decryptSeed, encryptSeed } from './seedVault.ts';
+import { openRecord, sealRecord } from './seedVault.ts';
 
 export interface CombinedAddressBinding {
   walletId: number;
@@ -66,39 +66,13 @@ export async function loadCombinedContext(
   const key = combinedContextStorageKey(binding);
   const record = (await storage.get(key))[key];
   if (record === undefined) return null;
-  const encrypted = record as {
-    version: number;
-    ciphertext: number[];
-    salt: number[];
-    iv: number[];
-  };
-  const validBytes = (value: unknown): value is number[] =>
-    Array.isArray(value) &&
-    value.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255);
-  if (
-    !encrypted ||
-    encrypted.version !== 1 ||
-    !validBytes(encrypted.ciphertext) ||
-    !validBytes(encrypted.salt) ||
-    encrypted.salt.length !== 16 ||
-    !validBytes(encrypted.iv) ||
-    encrypted.iv.length !== 12
-  ) {
-    throw new Error('Invalid encrypted combined-address context.');
-  }
-  const decrypted = await decryptSeed(
-    new Uint8Array(encrypted.ciphertext).buffer,
+  const context: unknown = await openRecord(
+    record,
     secret,
-    new Uint8Array(encrypted.salt),
-    new Uint8Array(encrypted.iv),
+    'Invalid encrypted combined-address context.',
   );
-  try {
-    const context: unknown = JSON.parse(new TextDecoder().decode(decrypted));
-    validateCombinedContext(context, binding);
-    return context;
-  } finally {
-    decrypted.fill(0);
-  }
+  validateCombinedContext(context, binding);
+  return context;
 }
 
 export async function saveCombinedContext(
@@ -129,20 +103,7 @@ export async function saveCombinedContext(
       context.restoreHeight,
     ),
   };
-  const plaintext = new TextEncoder().encode(JSON.stringify(saved));
-  try {
-    const encrypted = await encryptSeed(plaintext, secret);
-    await storage.set({
-      [combinedContextStorageKey(context)]: {
-        version: 1,
-        ciphertext: Array.from(new Uint8Array(encrypted.encryptedSeed)),
-        salt: Array.from(encrypted.salt),
-        iv: Array.from(encrypted.iv),
-      },
-    });
-  } finally {
-    plaintext.fill(0);
-  }
+  await storage.set({ [combinedContextStorageKey(context)]: await sealRecord(saved, secret) });
 }
 
 export async function listCombinedContextBindings(
