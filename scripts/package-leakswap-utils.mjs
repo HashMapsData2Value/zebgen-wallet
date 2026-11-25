@@ -15,6 +15,9 @@ import { basename, join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
 const protocol = resolve(process.argv[2] ?? join(root, '../leakswap-all/leakswap-protocol'));
+// Optional vendor directory of another consumer (the swap page) so every package
+// carries the same commit-pinned archive and provenance metadata.
+const destination = resolve(process.argv[3] ?? join(root, 'vendor'));
 const source = join(protocol, 'leakswap-utils');
 const git = (...args) => execFileSync('git', args, { cwd: protocol, encoding: 'utf8' }).trim();
 const commit = git('rev-parse', 'HEAD');
@@ -56,7 +59,6 @@ try {
   const contents = readFileSync(join(temporary, packed.filename));
   const integrity = `sha512-${createHash('sha512').update(contents).digest('base64')}`;
   assert.equal(integrity, packed.integrity);
-  const destination = join(root, 'vendor');
   mkdirSync(destination, { recursive: true });
   copyFileSync(join(temporary, packed.filename), join(destination, archive));
   writeFileSync(
@@ -74,9 +76,9 @@ try {
       2,
     ) + '\n',
   );
-  console.log(`Created vendor/${archive} (${contents.length} bytes). No package was published.`);
+  console.log(`Created ${join(destination, archive)} (${contents.length} bytes). No package was published.`);
   console.log(
-    `Install locally: npm install --offline --ignore-scripts --no-audit --no-fund ./vendor/${archive}`,
+    `Install locally: npm install --offline --ignore-scripts --no-audit --no-fund ${join(destination, archive)}`,
   );
 } finally {
   rmSync(temporary, { recursive: true, force: true });
