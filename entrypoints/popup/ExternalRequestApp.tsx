@@ -21,7 +21,6 @@ import {
   type PreparedBitcoinLifecycle,
   type ReviewedBitcoinLifecycle,
 } from '../../lib/bitcoin/wallet/swapLifecycle';
-import { isBitcoinFeeRateRequired } from '../../lib/bitcoin/transactions';
 import BitcoinFeeRateInput from './bitcoin/BitcoinFeeRateInput';
 import {
   prepareBitcoinSwapFunding,
@@ -380,7 +379,8 @@ function ExternalRequestApp({ requestId }: ExternalRequestAppProps) {
         await assertConnectionAccounts(pending.origin, pending.params, accounts ?? undefined);
       await respond(true, result);
     } catch (err) {
-      if (isBitcoinFeeRateRequired(err)) setBitcoinFeeRateRequired(true);
+      if ((err as { feeRateRequired?: unknown } | null)?.feeRateRequired === true)
+        setBitcoinFeeRateRequired(true);
       setError(err instanceof Error ? err.message : 'Unable to complete request.');
       setIsBusy(false);
     }

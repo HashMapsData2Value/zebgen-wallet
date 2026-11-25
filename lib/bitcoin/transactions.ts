@@ -291,14 +291,6 @@ export class BitcoinFeeRateRequiredError extends Error {
   }
 }
 
-export function isBitcoinFeeRateRequired(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    (error as { feeRateRequired?: unknown }).feeRateRequired === true
-  );
-}
-
 export function parseBitcoinFeeRate(value: string): bigint {
   if (!/^[1-9][0-9]{0,4}$/.test(value) || BigInt(value) > 10_000n)
     throw new Error('Fee rate must be a whole number from 1 to 10000 sat/vB.');

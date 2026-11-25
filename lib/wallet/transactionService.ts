@@ -23,7 +23,6 @@ import {
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import {
   defaultBitcoinMaxFee,
-  isBitcoinFeeRateRequired,
   prepareBitcoinPayment,
   resolveBitcoinFeeRate,
   signBitcoinPayment,
@@ -356,7 +355,9 @@ export async function prepareTransaction(
     return {
       ok: false,
       error: error instanceof Error ? error.message : String(error),
-      ...(isBitcoinFeeRateRequired(error) ? { feeRateRequired: true } : {}),
+      ...((error as { feeRateRequired?: unknown } | null)?.feeRateRequired === true
+        ? { feeRateRequired: true }
+        : {}),
     };
   }
 }
