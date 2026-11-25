@@ -57,9 +57,16 @@ export function validateBitcoinProviderRequest(type: BitcoinRequestType, value: 
       typeof input.appId !== 'string' ||
       !/^[1-9][0-9]{0,19}$/.test(input.appId) ||
       BigInt(input.appId) > 0xffffffffffffffffn ||
-      !['deposit', 'confirmations', 'ready', 'claim', 'refund', 'punish', 'inspect', 'recover'].includes(
-        input.action as string,
-      ) ||
+      ![
+        'deposit',
+        'confirmations',
+        'ready',
+        'claim',
+        'refund',
+        'punish',
+        'inspect',
+        'recover',
+      ].includes(input.action as string) ||
       typeof input.feeRate !== 'string' ||
       (input.feeRate !== 'auto' &&
         (!/^[1-9][0-9]{0,4}$/.test(input.feeRate) || BigInt(input.feeRate) > 10000n)) ||

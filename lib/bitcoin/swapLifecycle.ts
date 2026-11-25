@@ -299,9 +299,10 @@ export function verifyBitcoinSettlement(
 ) {
   verifyBitcoinSwapAgreement(agreement);
   const call = transaction.applicationCall;
-  const action = (['claim', 'refund', 'punish'] as const).find((candidate) =>
-    bytesToHex(call?.appArgs[0] ?? new Uint8Array()) ===
-    bytesToHex(bitcoinContractMethod(agreement, candidate).getSelector()),
+  const action = (['claim', 'refund', 'punish'] as const).find(
+    (candidate) =>
+      bytesToHex(call?.appArgs[0] ?? new Uint8Array()) ===
+      bytesToHex(bitcoinContractMethod(agreement, candidate).getSelector()),
   );
   const sender =
     action === 'claim'
@@ -345,9 +346,13 @@ export function extractBitcoinRecoveryShare(
 ) {
   const action = verifyBitcoinSettlement(agreement, appId, transaction, confirmedRound, txId);
   if (action === 'punish')
-    throw new Error('Punish reveals no Bitcoin recovery share. BTC remains locked; there is no automatic Bitcoin refund.');
+    throw new Error(
+      'Punish reveals no Bitcoin recovery share. BTC remains locked; there is no automatic Bitcoin refund.',
+    );
   if (action !== (role === 'ali' ? 'claim' : 'refund'))
-    throw new Error('Recovery requires a confirmed counterparty settlement on the agreed app and network, not an own-share settlement.');
+    throw new Error(
+      'Recovery requires a confirmed counterparty settlement on the agreed app and network, not an own-share settlement.',
+    );
   const call = transaction.applicationCall!;
   const encoded = Uint8Array.from(call.appArgs[1]);
   if (encoded.length !== 66 || encoded[0] !== 0 || encoded[1] !== 64)

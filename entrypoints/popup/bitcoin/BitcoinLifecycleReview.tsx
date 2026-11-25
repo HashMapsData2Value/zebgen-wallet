@@ -148,19 +148,29 @@ export default function BitcoinLifecycleReview({
         ) : (
           <>
             <dt>BTC transaction fee</dt>
-            <dd>{params.action === 'inspect' ? 'None. Settlement inspection does not move funds.' : 'None. The confirmed BTC stays at the recovered address.'}</dd>
+            <dd>
+              {params.action === 'inspect'
+                ? 'None. Settlement inspection does not move funds.'
+                : 'None. The confirmed BTC stays at the recovered address.'}
+            </dd>
           </>
         )}
         <dt>Maximum Algorand fee</dt>
-        <dd>{params.action === 'inspect' ? 'None' : `${formatAtomic(params.maxFeeMicroAlgos, 6)} ALGO`}</dd>
-        {reviewed?.settlement ? <>
-          <dt>Confirmed settlement</dt>
-          <dd>{reviewed.settlement.kind}</dd>
-          <dt>Confirmed round</dt>
-          <dd>{reviewed.settlement.confirmedRound}</dd>
-          <dt>Settlement transaction</dt>
-          <dd className="address">{reviewed.settlement.txId}</dd>
-        </> : null}
+        <dd>
+          {params.action === 'inspect'
+            ? 'None'
+            : `${formatAtomic(params.maxFeeMicroAlgos, 6)} ALGO`}
+        </dd>
+        {reviewed?.settlement ? (
+          <>
+            <dt>Confirmed settlement</dt>
+            <dd>{reviewed.settlement.kind}</dd>
+            <dt>Confirmed round</dt>
+            <dd>{reviewed.settlement.confirmedRound}</dd>
+            <dt>Settlement transaction</dt>
+            <dd className="address">{reviewed.settlement.txId}</dd>
+          </>
+        ) : null}
         {payment ? (
           <>
             <dt>BTC sender</dt>

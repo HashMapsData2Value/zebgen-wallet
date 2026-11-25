@@ -8,9 +8,7 @@ import { resolve } from 'node:path';
 import test from 'node:test';
 import ts from 'typescript';
 
-const require = createRequire(
-  new URL('../package.json', import.meta.url),
-);
+const require = createRequire(new URL('../package.json', import.meta.url));
 const { chromium } = require('playwright');
 
 test(

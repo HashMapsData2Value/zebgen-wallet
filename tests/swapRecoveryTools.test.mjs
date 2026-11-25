@@ -147,9 +147,7 @@ test('history failure remains visible and retains the selected saved recovery re
 });
 
 test('advanced recovery tools stay collapsed initially and fit narrow windows with expanded diagnostics', async () => {
-  const { chromium } = await import(
-    'playwright'
-  );
+  const { chromium } = await import('playwright');
   const browser = await chromium.launch();
   try {
     const current = fixture();

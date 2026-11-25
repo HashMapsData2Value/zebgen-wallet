@@ -424,7 +424,10 @@ test('left navigation groups chains separately from applications and selects the
   const buttons = groupedButtons.flat();
   const labels = buttons.map((button) => button.props['aria-label']);
   assert.equal(React.Children.toArray(buttons[3].props.children)[0].props.src, 'leakswap.svg');
-  assert.equal(React.Children.toArray(buttons[3].props.children)[0].props.className, 'leakswap-navigation-logo');
+  assert.equal(
+    React.Children.toArray(buttons[3].props.children)[0].props.className,
+    'leakswap-navigation-logo',
+  );
   assert.deepEqual(labels, ['Algorand', 'Monero', 'Bitcoin', 'LeakSwap']);
   buttons.forEach((button) => {
     const tooltip = React.Children.toArray(button.props.children).find(

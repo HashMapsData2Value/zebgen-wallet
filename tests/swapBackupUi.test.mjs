@@ -46,9 +46,7 @@ test('backup controls expose password confirmation and file restore without plai
 });
 
 test('backup export and restore fit mobile and desktop layouts', async () => {
-  const require = createRequire(
-    new URL('../package.json', import.meta.url),
-  );
+  const require = createRequire(new URL('../package.json', import.meta.url));
   const { chromium } = require('playwright');
   const browser = await chromium.launch({ headless: true });
   try {

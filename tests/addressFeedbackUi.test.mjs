@@ -262,15 +262,24 @@ test('amount feedback rejects excess, reserves fees and ignores unrelated balanc
 test('unlocked wallet opens directly with one chain selector and no duplicate list', () => {
   const html = render('App', {}, 'algorand', { 1: false, 2: true, 4: true });
   assert.match(html, /aria-label="Wallet navigation"/);
-  assert.match(html, /aria-pressed="true"><img[^>]+\/><span class="navigation-tooltip" role="tooltip">Algorand/);
+  assert.match(
+    html,
+    /aria-pressed="true"><img[^>]+\/><span class="navigation-tooltip" role="tooltip">Algorand/,
+  );
   assert.match(html, /Add Algorand address/);
   assert.doesNotMatch(html, /Select Wallet Type|aria-label="Wallet type"|aria-label="Back"/);
   const monero = render('App', {}, 'monero', { 1: false, 2: true, 4: true });
-  assert.match(monero, /aria-pressed="true"><img[^>]+\/><span class="navigation-tooltip" role="tooltip">Monero/);
+  assert.match(
+    monero,
+    /aria-pressed="true"><img[^>]+\/><span class="navigation-tooltip" role="tooltip">Monero/,
+  );
   assert.doesNotMatch(html, /section-tabs|>Overview<|>Settings</);
   assert.match(html, /aria-label="Network settings"/);
   const swap = render('App', {}, 'leakswap', { 1: false, 2: true, 4: true });
-  assert.match(swap, /aria-pressed="true"><img[^>]+\/><span class="navigation-tooltip" role="tooltip">LeakSwap/);
+  assert.match(
+    swap,
+    /aria-pressed="true"><img[^>]+\/><span class="navigation-tooltip" role="tooltip">LeakSwap/,
+  );
   assert.equal((swap.match(/data-component="LeakSwapPanel"/g) ?? []).length, 1);
   assert.doesNotMatch(swap, /Add Algorand address|AlgorandAddressCard|NetworkSettings/);
   const account = render('App', {}, 'algorand', { 1: false, 2: true, 3: true, 4: true });
@@ -327,9 +336,7 @@ test('review requires PIN and submitted receipt replaces the send form', () => {
 });
 
 test('Chromium renders green and red focused outlines with no mobile overflow', async () => {
-  const require = createRequire(
-    new URL('../package.json', import.meta.url),
-  );
+  const require = createRequire(new URL('../package.json', import.meta.url));
   const { chromium } = require('playwright');
   const browser = await chromium.launch({ headless: true });
   try {

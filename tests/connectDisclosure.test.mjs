@@ -102,9 +102,7 @@ test('default connection shares only Algorand and makes Monero opt-in without a 
 });
 
 test('wallet selectors and full reviewed addresses fit narrow and desktop approval windows', async () => {
-  const { chromium } = await import(
-    'playwright'
-  );
+  const { chromium } = await import('playwright');
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage();

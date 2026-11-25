@@ -217,9 +217,7 @@ test('dedicated share inventory presents bindings and recovery, not receive or s
 });
 
 test('swap list fits mobile and desktop with actual brand assets', async () => {
-  const require = createRequire(
-    new URL('../package.json', import.meta.url),
-  );
+  const require = createRequire(new URL('../package.json', import.meta.url));
   const { chromium } = require('playwright');
   const browser = await chromium.launch({ headless: process.env.HEADED !== '1' });
   try {

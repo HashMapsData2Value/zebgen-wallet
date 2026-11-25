@@ -133,14 +133,18 @@ export async function listSavedBitcoinSwaps(secret: string): Promise<SavedBitcoi
             ? 'active'
             : 'accepted',
       settlementTxId: journal?.control?.txId ?? journal?.recovery?.settlementTxId ?? null,
-      ...(journal?.control || journal?.recovery ? {
-        settlement: {
-          kind: role === 'ali' ? 'claim' as const : 'refund' as const,
-          txId: journal.control?.txId ?? journal.recovery!.settlementTxId,
-          ...(journal.control ? { confirmedRound: journal.control.round } : {}),
-        },
-      } : {}),
-      ...(journal?.recovery ? { transferTxId: BitcoinTransaction.fromRaw(hexToBytes(journal.recovery.signed)).id } : {}),
+      ...(journal?.control || journal?.recovery
+        ? {
+            settlement: {
+              kind: role === 'ali' ? ('claim' as const) : ('refund' as const),
+              txId: journal.control?.txId ?? journal.recovery!.settlementTxId,
+              ...(journal.control ? { confirmedRound: journal.control.round } : {}),
+            },
+          }
+        : {}),
+      ...(journal?.recovery
+        ? { transferTxId: BitcoinTransaction.fromRaw(hexToBytes(journal.recovery.signed)).id }
+        : {}),
     });
   }
   return rows;
