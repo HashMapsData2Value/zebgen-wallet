@@ -4,7 +4,7 @@ import { deriveActiveSeedAlgoAddressAtIndex } from './algoWallet';
 import { getNetworkSettings } from '../network/networkStore';
 import { verifyAlgorandGenesis } from '../network/chainIdentity';
 import { bytesToBase64 } from '../provider/base64';
-import { decryptSeed, encryptSeed } from './seedVault';
+import { openRecord, sealRecord } from './seedVault';
 import { getMoneroKeyMaterialFromPrivateSpendKey, type MoneroKeyMaterial } from './moneroWallet';
 
 export interface SwapShareBinding {
@@ -25,49 +25,26 @@ const PREFIX = 'leakswapShare:';
 
 async function readShare(walletId: number, secret: string): Promise<SwapShareRecord> {
   const key = `${PREFIX}${walletId}`;
-  const envelope = (await browser.storage.local.get(key))[key] as
-    | { version: number; ciphertext: number[]; salt: number[]; iv: number[] }
-    | undefined;
-  const bytes = (value: unknown): value is number[] =>
-    Array.isArray(value) &&
-    value.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255);
-  if (
-    !Number.isSafeInteger(walletId) ||
-    walletId >= 0 ||
-    !envelope ||
-    envelope.version !== 1 ||
-    !bytes(envelope.ciphertext) ||
-    envelope.ciphertext.length < 16 ||
-    !bytes(envelope.salt) ||
-    envelope.salt.length !== 16 ||
-    !bytes(envelope.iv) ||
-    envelope.iv.length !== 12
-  )
+  if (!Number.isSafeInteger(walletId) || walletId >= 0)
     throw new Error('Swap share is unavailable.');
-  const plaintext = await decryptSeed(
-    new Uint8Array(envelope.ciphertext).buffer,
+  const record = await openRecord<SwapShareRecord>(
+    (await browser.storage.local.get(key))[key],
     secret,
-    new Uint8Array(envelope.salt),
-    new Uint8Array(envelope.iv),
+    'Swap share is unavailable.',
   );
-  try {
-    const record = JSON.parse(new TextDecoder().decode(plaintext)) as SwapShareRecord;
-    if (
-      record.version !== 1 ||
-      record.walletId !== walletId ||
-      !/^[0-9a-f]{64}$/.test(record.digest) ||
-      !/^[0-9a-f]{64}$/.test(record.privateSpendKey) ||
-      !/^[A-Za-z0-9+/]{43}=$/.test(record.genesisHash) ||
-      !algosdk.isValidAddress(record.algoAddress) ||
-      !['mainnet', 'testnet', 'stagenet', 'regtest'].includes(record.network) ||
-      typeof record.createdAt !== 'string' ||
-      !Number.isFinite(Date.parse(record.createdAt))
-    )
-      throw new Error('Invalid swap share.');
-    return record;
-  } finally {
-    plaintext.fill(0);
-  }
+  if (
+    record.version !== 1 ||
+    record.walletId !== walletId ||
+    !/^[0-9a-f]{64}$/.test(record.digest) ||
+    !/^[0-9a-f]{64}$/.test(record.privateSpendKey) ||
+    !/^[A-Za-z0-9+/]{43}=$/.test(record.genesisHash) ||
+    !algosdk.isValidAddress(record.algoAddress) ||
+    !['mainnet', 'testnet', 'stagenet', 'regtest'].includes(record.network) ||
+    typeof record.createdAt !== 'string' ||
+    !Number.isFinite(Date.parse(record.createdAt))
+  )
+    throw new Error('Invalid swap share.');
+  return record;
 }
 
 export async function findSwapShare(
@@ -109,20 +86,7 @@ export async function storeSwapShare(
       privateSpendKey: material.privateSpendKey,
       createdAt: new Date().toISOString(),
     };
-    const plaintext = new TextEncoder().encode(JSON.stringify(record));
-    try {
-      const encrypted = await encryptSeed(plaintext, secret);
-      await browser.storage.local.set({
-        [`${PREFIX}${walletId}`]: {
-          version: 1,
-          ciphertext: Array.from(new Uint8Array(encrypted.encryptedSeed)),
-          salt: Array.from(encrypted.salt),
-          iv: Array.from(encrypted.iv),
-        },
-      });
-    } finally {
-      plaintext.fill(0);
-    }
+    await browser.storage.local.set({ [`${PREFIX}${walletId}`]: await sealRecord(record, secret) });
     return walletId;
   });
 }

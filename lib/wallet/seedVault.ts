@@ -61,6 +61,65 @@ export async function decryptSeed(
   return new Uint8Array(decrypted);
 }
 
+// The single on-disk format for every encrypted wallet record.
+export interface SealedRecord {
+  version: 1;
+  ciphertext: number[];
+  salt: number[];
+  iv: number[];
+}
+
+const byteArray = (value: unknown, min: number, max: number): value is number[] =>
+  Array.isArray(value) &&
+  value.length >= min &&
+  value.length <= max &&
+  value.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255);
+
+export async function sealRecord(value: unknown, secret: string): Promise<SealedRecord> {
+  const plaintext = new TextEncoder().encode(JSON.stringify(value));
+  try {
+    const encrypted = await encryptSeed(plaintext, secret);
+    return {
+      version: 1,
+      ciphertext: Array.from(new Uint8Array(encrypted.encryptedSeed)),
+      salt: Array.from(encrypted.salt),
+      iv: Array.from(encrypted.iv),
+    };
+  } finally {
+    plaintext.fill(0);
+  }
+}
+
+export async function openRecord<T>(
+  envelope: unknown,
+  secret: string,
+  unavailable = 'Encrypted wallet record is unavailable or damaged.',
+): Promise<T> {
+  const sealed = envelope as Record<string, unknown> | null | undefined;
+  if (
+    !sealed ||
+    typeof sealed !== 'object' ||
+    Array.isArray(sealed) ||
+    Object.keys(sealed).sort().join(',') !== 'ciphertext,iv,salt,version' ||
+    sealed.version !== 1 ||
+    !byteArray(sealed.ciphertext, 16, 4_000_000) ||
+    !byteArray(sealed.salt, 16, 16) ||
+    !byteArray(sealed.iv, 12, 12)
+  )
+    throw new Error(unavailable);
+  const plaintext = await decryptSeed(
+    new Uint8Array(sealed.ciphertext).buffer,
+    secret,
+    new Uint8Array(sealed.salt),
+    new Uint8Array(sealed.iv),
+  );
+  try {
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(plaintext)) as T;
+  } finally {
+    plaintext.fill(0);
+  }
+}
+
 export async function deriveLockVerifier(secret: string, salt: Uint8Array) {
   const keyMaterial = await crypto.subtle.importKey(
     'raw',

@@ -14,7 +14,7 @@ import { getNetworkSettings } from '../network/networkStore';
 import { verifyAlgorandGenesis } from '../network/chainIdentity';
 import { bytesToBase64 } from '../provider/base64';
 import { swapOrigin } from '../provider/swapOrigin.ts';
-import { decryptSeed, encryptSeed } from './seedVault';
+import { openRecord, sealRecord } from './seedVault';
 
 type Role = 'ali' | 'xin';
 interface BitcoinShareRecord {
@@ -62,65 +62,36 @@ async function binding(value: BitcoinSwapOffer, role: Role, origin: string, secr
 }
 
 async function readRecord(key: string, secret: string): Promise<BitcoinShareRecord> {
-  const envelope = (await browser.storage.local.get(key))[key] as
-    | Record<string, unknown>
-    | undefined;
-  const bytes = (value: unknown): value is number[] =>
-    Array.isArray(value) &&
-    value.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255);
-  if (
-    !envelope ||
-    typeof envelope !== 'object' ||
-    Array.isArray(envelope) ||
-    envelope.version !== 1 ||
-    Object.keys(envelope).sort().join(',') !== 'ciphertext,iv,salt,version' ||
-    !bytes(envelope.ciphertext) ||
-    envelope.ciphertext.length < 16 ||
-    envelope.ciphertext.length > 12000 ||
-    !bytes(envelope.salt) ||
-    envelope.salt.length !== 16 ||
-    !bytes(envelope.iv) ||
-    envelope.iv.length !== 12
-  )
-    throw new Error('Bitcoin swap share is unavailable or damaged.');
-  const plaintext = await decryptSeed(
-    new Uint8Array(envelope.ciphertext).buffer,
+  const record = await openRecord<BitcoinShareRecord>(
+    (await browser.storage.local.get(key))[key],
     secret,
-    new Uint8Array(envelope.salt),
-    new Uint8Array(envelope.iv),
+    'Bitcoin swap share is unavailable or damaged.',
   );
+  if (
+    !record ||
+    Object.keys(record).sort().join(',') !==
+      'algoAddress,offer,origin,privateKey,publicKey,role,version' ||
+    record.version !== 1 ||
+    !['ali', 'xin'].includes(record.role) ||
+    !algosdk.isValidAddress(record.algoAddress) ||
+    swapOrigin(record.origin) !== record.origin ||
+    storageKey(record) !== key
+  )
+    throw new Error('Invalid Bitcoin swap share record.');
+  const privateKey = privateBytes(record.privateKey);
   try {
-    const record = JSON.parse(
-      new TextDecoder('utf-8', { fatal: true }).decode(plaintext),
-    ) as BitcoinShareRecord;
     if (
-      !record ||
-      Object.keys(record).sort().join(',') !==
-        'algoAddress,offer,origin,privateKey,publicKey,role,version' ||
-      record.version !== 1 ||
-      !['ali', 'xin'].includes(record.role) ||
-      !algosdk.isValidAddress(record.algoAddress) ||
-      swapOrigin(record.origin) !== record.origin ||
-      storageKey(record) !== key
+      hex(getSecp256k1PublicKey(privateKey)) !== record.publicKey ||
+      (record.role === 'ali'
+        ? record.publicKey !== record.offer.aliPublicKey ||
+          record.algoAddress !== record.offer.aliAlgoAddress
+        : record.algoAddress === record.offer.aliAlgoAddress)
     )
-      throw new Error('Invalid Bitcoin swap share record.');
-    const privateKey = privateBytes(record.privateKey);
-    try {
-      if (
-        hex(getSecp256k1PublicKey(privateKey)) !== record.publicKey ||
-        (record.role === 'ali'
-          ? record.publicKey !== record.offer.aliPublicKey ||
-            record.algoAddress !== record.offer.aliAlgoAddress
-          : record.algoAddress === record.offer.aliAlgoAddress)
-      )
-        throw new Error('Bitcoin swap share keys do not match their saved context.');
-    } finally {
-      privateKey.fill(0);
-    }
-    return record;
+      throw new Error('Bitcoin swap share keys do not match their saved context.');
   } finally {
-    plaintext.fill(0);
+    privateKey.fill(0);
   }
+  return record;
 }
 
 function assertBinding(
@@ -175,20 +146,7 @@ export async function storeBitcoinSwapShare(
         publicKey,
         privateKey: hex(candidate),
       };
-      const plaintext = new TextEncoder().encode(JSON.stringify(record));
-      try {
-        const encrypted = await encryptSeed(plaintext, secret);
-        await browser.storage.local.set({
-          [key]: {
-            version: 1,
-            ciphertext: Array.from(new Uint8Array(encrypted.encryptedSeed)),
-            salt: Array.from(encrypted.salt),
-            iv: Array.from(encrypted.iv),
-          },
-        });
-      } finally {
-        plaintext.fill(0);
-      }
+      await browser.storage.local.set({ [key]: await sealRecord(record, secret) });
       return { publicKey, offerDigest: bitcoinOfferDigest(expected.offer) };
     });
   } finally {
