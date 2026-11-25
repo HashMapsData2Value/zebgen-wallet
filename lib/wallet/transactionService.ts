@@ -20,6 +20,22 @@ import {
   updateDepositAttempt,
   type DepositAttempt,
 } from './depositAttempt';
+import { secp256k1 } from '@noble/curves/secp256k1.js';
+import {
+  defaultBitcoinMaxFee,
+  isBitcoinFeeRateRequired,
+  prepareBitcoinPayment,
+  resolveBitcoinFeeRate,
+  signBitcoinPayment,
+} from '../bitcoin/transactions';
+import {
+  getBitcoinBackend,
+  getBitcoinEndpoint,
+  hasBitcoinHostPermission,
+} from '../bitcoin/networkConnection';
+import { createBitcoinWalletClient } from '../bitcoin/wallet/walletClient';
+import { loadBitcoinWallet, withBitcoinWalletSigningKey } from '../bitcoin/wallet/walletVault';
+import type { BitcoinNetworkId } from '../bitcoin/wallet/keyMaterial';
 import type {
   ZebgenDepositLeakSwapMoneroParams,
   ZebgenDepositLeakSwapMoneroResult,
@@ -47,6 +63,12 @@ export type PrepareTransactionRequest = {
       sweep: boolean;
       deposit?: LeakSwapDepositTarget;
     }
+  | {
+      chain: 'bitcoin';
+      walletId: number;
+      network: BitcoinNetworkId;
+      feeRate: string;
+    }
 );
 
 export interface TransactionReview {
@@ -72,6 +94,7 @@ export type TransactionResponse =
       ok: false;
       error: string;
       uncertain?: boolean;
+      feeRateRequired?: boolean;
       code?: 'review-expired' | 'deposit-exists';
       attempt?: DepositAttempt;
       review?: TransactionReview;
@@ -86,6 +109,7 @@ type PreparedTransaction = { review: TransactionReview; owner: string; submittin
       txHex: string;
       deposit?: LeakSwapDepositTarget;
     }
+  | { chain: 'bitcoin'; network: BitcoinNetworkId; transaction: Uint8Array }
 );
 
 const preparedTransactions = new Map<string, PreparedTransaction>();
@@ -140,6 +164,14 @@ type RelayFunction = (
   password: string | undefined,
   txHex: string,
 ) => Promise<string>;
+
+async function bitcoinSendClient(network: BitcoinNetworkId, lockSecret: string, walletId?: number) {
+  const backend = await getBitcoinBackend(network);
+  const endpoint = backend === 'esplora' ? await getBitcoinEndpoint(network) : null;
+  if (backend === 'esplora' && (!endpoint || !(await hasBitcoinHostPermission(endpoint))))
+    throw new Error('Configure and authorize the selected Esplora endpoint in Zebgen.');
+  return createBitcoinWalletClient(network, backend, endpoint, lockSecret, walletId);
+}
 
 function relayFunction(): RelayFunction {
   const relay = (moneroWasm as unknown as { relayTransaction?: RelayFunction }).relayTransaction;
@@ -197,6 +229,51 @@ export async function prepareTransaction(
                 reserveMicroAlgos: transaction.reserveMicroAlgos?.toString(),
               }
             : {}),
+        },
+      };
+    } else if (request.chain === 'bitcoin') {
+      const wallet = await loadBitcoinWallet(request.walletId, request.lockSecret);
+      if (wallet.address !== request.primaryAddress || wallet.network !== request.network)
+        throw new Error('Sender wallet changed. Prepare the transaction again.');
+      const client = await bitcoinSendClient(request.network, request.lockSecret, wallet.id);
+      const snapshot = await client.getSnapshot(wallet.address, AbortSignal.timeout(15_000));
+      const feeRate = await resolveBitcoinFeeRate(
+        client,
+        request.feeRate,
+        AbortSignal.timeout(15_000),
+      );
+      const amount = BigInt(request.amountAtomic);
+      const signed = await withBitcoinWalletSigningKey(
+        wallet.id,
+        request.lockSecret,
+        async (current, privateKey) => {
+          if (current.address !== wallet.address)
+            throw new Error('Sender wallet changed. Prepare the transaction again.');
+          return signBitcoinPayment(
+            prepareBitcoinPayment(snapshot, {
+              publicKey: secp256k1.getPublicKey(privateKey, true),
+              recipient: request.recipient,
+              amount,
+              feeRate,
+              maxFee: defaultBitcoinMaxFee(amount),
+              minConfirmations: 1,
+            }),
+            privateKey,
+          );
+        },
+      );
+      prepared = {
+        chain: 'bitcoin',
+        owner,
+        submitting: false,
+        network: request.network,
+        transaction: signed.transaction,
+        review: {
+          id,
+          hash: signed.txid,
+          amountAtomic: request.amountAtomic,
+          feeAtomic: signed.fee.toString(),
+          expiresAt,
         },
       };
     } else {
@@ -276,7 +353,11 @@ export async function prepareTransaction(
     return { ok: true, review: prepared.review };
   } catch (error) {
     console.error('Transaction preparation failed', error);
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+      ...(isBitcoinFeeRateRequired(error) ? { feeRateRequired: true } : {}),
+    };
   }
 }
 
@@ -315,6 +396,10 @@ export async function submitPreparedTransaction(
     let hash: string;
     if (transaction.chain === 'algorand') {
       hash = await submitAlgoPayment(transaction.endpoint, transaction.signed);
+    } else if (transaction.chain === 'bitcoin') {
+      const client = await bitcoinSendClient(transaction.network, lockSecret);
+      relayAttempted = true;
+      hash = await client.broadcast(transaction.transaction, AbortSignal.timeout(15_000));
     } else {
       await initializeMoneroWasm();
       await verifyMoneroNetwork(transaction.config);
@@ -394,17 +479,18 @@ export async function submitPreparedTransaction(
     return { ok: true, review: transaction.review };
   } catch (error) {
     console.error('Transaction broadcast failed', error);
-    if (relayAttempted && activity) {
+    if (relayAttempted) {
       preparedTransactions.delete(id);
-      try {
-        await saveMoneroActivity(
-          browser.storage.local,
-          { ...activity, state: 'unknown' },
-          lockSecret,
-        );
-      } catch (storageError) {
-        console.error('Unable to persist uncertain Monero relay outcome', storageError);
-      }
+      if (activity)
+        try {
+          await saveMoneroActivity(
+            browser.storage.local,
+            { ...activity, state: 'unknown' },
+            lockSecret,
+          );
+        } catch (storageError) {
+          console.error('Unable to persist uncertain Monero relay outcome', storageError);
+        }
       if (depositAttempt) {
         try {
           await updateDepositAttempt(

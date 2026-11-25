@@ -31,13 +31,13 @@ jobs:
       - run: npm run compile
       - run: npm test
       - name: Check release channels and landing page links
-        run: node --test scripts/releasePolicy.test.mjs scripts/site.test.mjs
+        run: node --test tests/releasePolicy.test.mjs tests/site.test.mjs
       - name: Check Monero balances and scan coverage
-        run: node --experimental-transform-types --no-warnings --test scripts/balancePolling.test.mjs scripts/balanceBatchIntegration.test.mjs scripts/moneroBalanceCache.test.mjs
+        run: node --experimental-transform-types --no-warnings --test tests/balancePolling.test.mjs tests/balanceBatchIntegration.test.mjs tests/moneroBalanceCache.test.mjs
       - name: Check invitation funding approval feedback
-        run: node --experimental-transform-types --no-warnings --test scripts/scanApprovalProgress.test.mjs scripts/swapAffordability.test.mjs
+        run: node --experimental-transform-types --no-warnings --test tests/scanApprovalProgress.test.mjs tests/swapAffordability.test.mjs
       - name: Check Chrome and Firefox scan sender contracts
-        run: node --experimental-transform-types --no-warnings --test scripts/scanHostStatus.test.mjs scripts/scanTabSecurity.test.mjs scripts/balanceScanBridge.test.mjs
+        run: node --experimental-transform-types --no-warnings --test tests/scanHostStatus.test.mjs tests/scanTabSecurity.test.mjs tests/balanceScanBridge.test.mjs
       - name: Install Chromium runtime
         run: npx playwright install --with-deps chromium
       - name: Test real Chrome scan runtime

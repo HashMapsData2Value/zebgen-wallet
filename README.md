@@ -143,6 +143,63 @@ prints, then review the archive, provenance record, dependency and lockfile
 changes together. Ordinary development needs only `npm ci`; regenerating this
 archive is not an install or release hook.
 
+#### BTC backend development
+
+On `feat/btc`, the shared archive pins local protocol commit `9065582`. BTC is
+not enabled in the provider, approval UI or swap page and is not ready for public
+funding. Backend helpers create authenticated ALGO/ASA BTC offers, accept
+capsules, confirm one counterparty and reload encrypted agreements. They return
+BTC capsules, not links to the currently Monero-only page.
+
+Dedicated BTC shares use a separate encrypted namespace, full offer/role/origin
+bindings and active Algorand identity/genesis checks. Identical or inverse shares
+cannot be reused across swaps. Retries reuse persisted shares; competing Ali
+confirmations are serialized. The active-wallet signer validates ordinary
+possession proofs and separate BTC identity domains, and clears decrypted byte
+buffers. Existing Monero storage and signing domains remain unchanged.
+
+Focused development checks:
+
+```sh
+node --experimental-strip-types --no-warnings --test tests/swapHandshake.test.mjs tests/swapShareVault.test.mjs
+npm run compile
+```
+
+These are real cryptographic signatures and encrypted-storage tests with mocked
+Algod/storage plumbing, not browser approval, deployed AVM or Bitcoin-consensus
+evidence. Bitcoin endpoint authentication, network selection,
+provider approvals, transaction/funding adapters and page integration remain
+pending. Signed confirmation/safety policies validate numeric consistency, not
+real confirmation-time adequacy. No BTC funding or sweep is implemented yet.
+
+#### Swap storage and backups
+
+Monero swap shares and BTC swap shares have separate storage namespaces. BTC
+records are scoped by the offer digest, party role and Algorand account; the
+encrypted contents bind the exact networks, signed terms and requesting origin.
+Existing Monero storage keys and backup format remain compatible. All settlement
+contracts stay on Algorand: these are independent ALGO/ASA-to-XMR or
+ALGO/ASA-to-BTC swaps, not XMR-to-BTC swaps.
+
+The backup engine shares encryption, limits and restore locking across chains.
+Registered `SwapBackupAdapter` implementations own their record namespaces,
+private-share classification, record validation and dependency validation.
+Future chains add an adapter rather than adding chain-specific branches to the
+encryption engine. The legacy adapter preserves Monero/Algorand record handling;
+the BTC adapter verifies key pairs, signed agreements, matching private-share
+dependencies and single-use key constraints. Restore validates every record
+before re-encryption and writes only to an empty swap store.
+
+One encrypted backup can contain records from separate XMR and BTC swaps. Both
+types can be restored under a new wallet password without changing the keys.
+This is backup restoration, not an in-place wallet password-change feature. The
+backup does not replace the normal wallet recovery phrase; restore the same
+Algorand identity separately to access its bound swaps.
+
+```sh
+node --experimental-strip-types --no-warnings --test tests/swapBackup.test.mjs
+```
+
 `npm run test:chrome` and `npm run test:firefox` build into isolated test
 directories and exercise the built scan page with a test background in a real
 browser. They cover readiness, the background handshake, displayed progress,

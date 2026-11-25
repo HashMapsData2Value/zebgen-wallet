@@ -33,10 +33,7 @@ export async function activateConnectionSelection(accounts: ConnectionAccounts):
     );
     if (
       (!algo && (accounts.algoAddress !== null || choices.algo.length > 0)) ||
-      (!monero &&
-        (accounts.moneroAddress !== null ||
-          accounts.moneroWalletId !== null ||
-          choices.monero.length > 0))
+      (!monero && (accounts.moneroAddress !== null || accounts.moneroWalletId !== null))
     ) {
       throw new Error(
         'Selected wallets are no longer available. Connect again and choose your wallets.',
@@ -56,8 +53,7 @@ export async function activateConnectionSelection(accounts: ConnectionAccounts):
       ...meta,
       activeSeedId: algo?.id ?? null,
       algoAddress: algo?.address ?? null,
-      activeMoneroKeyId: monero?.id ?? null,
-      moneroAddress: monero?.address ?? null,
+      ...(monero ? { activeMoneroKeyId: monero.id, moneroAddress: monero.address } : {}),
     });
   });
 }

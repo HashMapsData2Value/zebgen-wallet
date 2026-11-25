@@ -1,0 +1,110 @@
+.bitcoin-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.bitcoin-heading h2 {
+  min-width: 0;
+}
+
+.bitcoin-wallet button:not(.icon-btn) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+}
+
+.bitcoin-wallet fieldset {
+  display: grid;
+  gap: 0.65rem;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+
+.bitcoin-wallet fieldset > div > input,
+.bitcoin-wallet select {
+  width: 100%;
+  min-width: 0;
+}
+
+.bitcoin-wallet .address,
+.bitcoin-passphrase span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.bitcoin-passphrase {
+  display: grid;
+  gap: 0.4rem;
+  margin-bottom: 1rem;
+}
+
+.bitcoin-wallet .seed-reveal-words {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.bitcoin-wallet .seed-word {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.bitcoin-balance {
+  margin: 0.75rem 0;
+  min-width: 0;
+}
+
+.bitcoin-balance .balance-row {
+  justify-content: space-between;
+}
+
+.bitcoin-balance-value {
+  display: grid;
+  gap: 0.4rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.bitcoin-balance-actions {
+  display: flex;
+  gap: 0.4rem;
+  flex-shrink: 0;
+}
+
+.bitcoin-connection-error,
+.bitcoin-node-details p {
+  overflow-wrap: anywhere;
+}
+
+.bitcoin-node-details {
+  margin-top: 0.65rem;
+}
+
+.bitcoin-network-settings .net-tabs {
+  flex-wrap: wrap;
+}
+
+.bitcoin-network-settings .net-tab {
+  flex: 1 1 6rem;
+}
+
+.bitcoin-network-settings .secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+}
+
+.bitcoin-network-settings input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
+
+@media (max-width: 480px) {
+  .bitcoin-wallet .seed-reveal-words {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

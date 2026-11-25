@@ -1,9 +1,12 @@
 import algosdk from 'algosdk';
 import { base58xmr } from '@scure/base';
 import { keccak_256 } from '@noble/hashes/sha3.js';
+import { Address } from '@scure/btc-signer';
+import { BITCOIN_GENESIS_HASHES } from 'leakswap-utils/dist/bitcoinSwapHandshake.js';
+import { bitcoinNetwork } from '../bitcoin/network.ts';
 
 export function addressValidationError(
-  chain: 'algorand' | 'monero',
+  chain: 'algorand' | 'monero' | 'bitcoin',
   value: string,
   network: string,
 ): string | null {
@@ -14,6 +17,22 @@ export function addressValidationError(
       algosdk.encodeAddress(algosdk.decodeAddress(address).publicKey) === address
       ? null
       : 'Invalid Algorand address or checksum.';
+  }
+  if (chain === 'bitcoin') {
+    try {
+      const identity = {
+        network: network as keyof typeof BITCOIN_GENESIS_HASHES,
+        genesisHash: BITCOIN_GENESIS_HASHES[network as keyof typeof BITCOIN_GENESIS_HASHES],
+        signetChallenge: '',
+      };
+      return ['pkh', 'sh', 'wpkh', 'wsh', 'tr'].includes(
+        Address(bitcoinNetwork(identity)).decode(address).type,
+      )
+        ? null
+        : 'Unsupported Bitcoin address type.';
+    } catch {
+      return `Invalid Bitcoin address for the selected ${network} network.`;
+    }
   }
   try {
     if (address.length !== 95 && address.length !== 106) return 'Invalid Monero address length.';

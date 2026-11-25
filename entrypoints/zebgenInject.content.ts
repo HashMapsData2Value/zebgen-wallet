@@ -3,6 +3,7 @@ import type {
   ZebgenPageRequest,
   ZebgenPageResponse,
   ZebgenRequestType,
+  ZebgenConnectParams,
 } from '../lib/provider/types';
 import type {
   ZebgenScanCombinedMoneroFundingParams,
@@ -63,7 +64,7 @@ export default defineContentScript({
 
     const provider: ZebgenProvider = {
       isZebgen: true,
-      connect: () => request('connect'),
+      connect: (params) => request('connect', params),
       getAlgorandAddress: (params) => request('getAlgorandAddress', params ?? {}),
       getMoneroShareInfo: (params) => request('getMoneroShareInfo', params ?? {}),
       computeCombinedMoneroAddress: (params) => request('computeCombinedMoneroAddress', params),
@@ -74,6 +75,13 @@ export default defineContentScript({
       recoverLeakSwapMonero: (params) => request('recoverLeakSwapMonero', params),
       listLeakSwaps: () => request('listLeakSwaps'),
       createSwapInvite: (params) => request('createSwapInvite', params),
+      createBitcoinSwapInvite: (params) => request('createBitcoinSwapInvite', params),
+      acceptBitcoinSwapInvite: (params) => request('acceptBitcoinSwapInvite', params),
+      confirmBitcoinSwapAcceptance: (params) => request('confirmBitcoinSwapAcceptance', params),
+      deployBitcoinSwap: (params) => request('deployBitcoinSwap', params),
+      fundBitcoinSwap: (params) => request('fundBitcoinSwap', params),
+      manageBitcoinSwap: (params) => request('manageBitcoinSwap', params),
+      listBitcoinSwaps: () => request('listBitcoinSwaps', {}),
       acceptSwapInvite: (params) => request('acceptSwapInvite', params),
       confirmSwapAcceptance: (params) => request('confirmSwapAcceptance', params),
       signAlgorandTransactions: (params) => request('signAlgorandTransactions', params),
@@ -92,6 +100,31 @@ export default defineContentScript({
 
 interface ZebgenProvider {
   isZebgen: true;
+  listBitcoinSwaps: () => Promise<{
+    swaps: import('../lib/bitcoin/wallet/swapInventory').SavedBitcoinSwap[];
+  }>;
+  manageBitcoinSwap: (
+    params: import('../lib/bitcoin/wallet/swapLifecycle').BitcoinLifecycleParams,
+  ) => Promise<import('../lib/bitcoin/wallet/swapLifecycle').BitcoinLifecycleResult>;
+  deployBitcoinSwap: (
+    params: import('../lib/bitcoin/wallet/deploySwap').BitcoinDeploymentParams,
+  ) => Promise<import('../lib/bitcoin/wallet/deploySwap').BitcoinDeploymentReceipt>;
+  fundBitcoinSwap: (
+    params: import('../lib/bitcoin/wallet/fundSwap').BitcoinFundingParams,
+  ) => Promise<import('../lib/bitcoin/wallet/fundSwap').BitcoinFundingReceipt>;
+  createBitcoinSwapInvite: (
+    params: import('../lib/bitcoin/provider/requests').BitcoinInviteTerms,
+  ) => Promise<
+    Awaited<ReturnType<typeof import('../lib/wallet/swapHandshakeVault').createBitcoinSwapInvite>>
+  >;
+  acceptBitcoinSwapInvite: (params: {
+    capsule: string;
+  }) => Promise<
+    Awaited<ReturnType<typeof import('../lib/wallet/swapHandshakeVault').acceptBitcoinSwapInvite>>
+  >;
+  confirmBitcoinSwapAcceptance: (params: {
+    capsule: string;
+  }) => Promise<import('leakswap-utils/dist/bitcoinSwapHandshake.js').BitcoinSwapAgreement>;
   confirmSwapAcceptance: (params: { link: string }) => Promise<{
     offer: import('leakswap-utils/dist/swapHandshake.js').SignedOffer;
     acceptance: import('leakswap-utils/dist/swapHandshake.js').SignedAcceptance;
@@ -125,7 +158,9 @@ interface ZebgenProvider {
   scanCombinedMoneroFunding: (
     params: ZebgenScanCombinedMoneroFundingParams,
   ) => Promise<ZebgenScanCombinedMoneroFundingResult>;
-  connect: () => Promise<{ algoAddress: string | null; moneroAddress: string | null }>;
+  connect: (
+    params?: ZebgenConnectParams,
+  ) => Promise<{ algoAddress: string | null; moneroAddress: string | null }>;
   getAlgorandAddress: (params?: {
     addressIndex?: number;
   }) => Promise<{ algoAddress: string; addressIndex: number }>;

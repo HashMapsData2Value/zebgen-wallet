@@ -1,5 +1,7 @@
 import './App.css';
-import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import NodeConnectionAlert from './NodeConnectionAlert';
+import { nodeConnectionErrorMessage } from '../../lib/network/nodeConnectionErrors';
 import * as bip39 from '@scure/bip39';
 import { wordlist } from '@scure/bip39/wordlists/english.js';
 import { browser } from 'wxt/browser';
@@ -11,11 +13,15 @@ import {
   LockKeyhole,
   Maximize2,
   Plus,
+  Download,
+  RefreshCw,
   Settings,
 } from 'lucide-react';
 
 import algorandLogo from '../../assets/algorand_logo.png';
 import moneroLogo from '../../assets/monero_logo.png';
+import bitcoinLogo from '../../assets/bitcoin_logo.svg';
+import leakswapLogo from '../../assets/leakswap_logo.svg';
 
 import {
   createWalletLock,
@@ -74,6 +80,11 @@ import LeakSwapPanel from './LeakSwapPanel';
 import MoneroRecovery from './MoneroRecovery';
 import Receive from './Receive';
 import CopyValue from './CopyValue';
+import { MnemonicWords, MnemonicConfirmation, mnemonicBackupMatches } from './MnemonicBackup';
+import BitcoinWalletPanel from './bitcoin/BitcoinWalletPanel';
+import BitcoinNetworkSettings from './bitcoin/BitcoinNetworkSettings';
+import type { BitcoinNetworkId } from '../../lib/bitcoin/wallet/keyMaterial';
+import type { BitcoinWalletSummary } from '../../lib/bitcoin/wallet/walletVault';
 import { discardTransactionsViaBackground } from '../../lib/network/messages';
 import { getAlgoBalance } from '../../lib/algorand/algodClient';
 
@@ -84,9 +95,9 @@ interface AppProps {
 }
 
 function App({ variant = 'popup' }: AppProps) {
-  const [selectedWalletType, setSelectedWalletType] = useState<'algorand' | 'monero' | 'leakswap'>(
-    'algorand',
-  );
+  const [selectedWalletType, setSelectedWalletType] = useState<
+    'algorand' | 'monero' | 'bitcoin' | 'leakswap'
+  >('algorand');
   const [isLoading, setIsLoading] = useState(true);
   const [isLockConfigured, setIsLockConfigured] = useState(false);
   const [isSignedIn, setIsSignedIn] = useState(false);
@@ -96,6 +107,10 @@ function App({ variant = 'popup' }: AppProps) {
   const [lastAddressIndex, setLastAddressIndex] = useState(0);
   const [mnemonicMode, setMnemonicMode] = useState<'generate' | 'existing' | null>(null);
   const [generatedMnemonic, setGeneratedMnemonic] = useState('');
+  const [algoBackupConfirm, setAlgoBackupConfirm] = useState(false);
+  const [algoBackupAnswers, setAlgoBackupAnswers] = useState(['', '', '']);
+  const [moneroBackupConfirm, setMoneroBackupConfirm] = useState(false);
+  const [moneroBackupAnswers, setMoneroBackupAnswers] = useState(['', '', '']);
   const [mnemonic, setMnemonic] = useState('');
   const [setupSecret, setSetupSecret] = useState('');
   const [setupSecretConfirm, setSetupSecretConfirm] = useState('');
@@ -111,6 +126,9 @@ function App({ variant = 'popup' }: AppProps) {
     'wallet' | 'add' | 'transaction' | 'receive' | 'settings'
   >('wallet');
   const [moneroWallets, setMoneroWallets] = useState<MoneroWalletSummary[]>([]);
+  const [bitcoinView, setBitcoinView] = useState<'wallet' | 'settings' | 'transaction'>('wallet');
+  const [bitcoinSendWallet, setBitcoinSendWallet] = useState<BitcoinWalletSummary | null>(null);
+  const [bitcoinNetwork, setBitcoinNetwork] = useState<BitcoinNetworkId>('signet');
   const [activeMoneroWalletId, setActiveMoneroWalletId] = useState<number | null>(null);
   const [moneroMaterial, setMoneroMaterial] = useState<MoneroKeyMaterial | null>(null);
   const [moneroSetupMode, setMoneroSetupMode] = useState<'generate' | 'import' | null>(null);
@@ -146,6 +164,8 @@ function App({ variant = 'popup' }: AppProps) {
   >([]);
   const [activeAlgoSeedId, setActiveAlgoSeedId] = useState<number | null>(null);
   const [algoBalances, setAlgoBalances] = useState<Record<string, string>>({});
+  const [algoBalanceError, setAlgoBalanceError] = useState<string | null>(null);
+  const algoBalanceRefresh = useRef<() => Promise<void>>(async () => {});
 
   async function refreshAlgoInventory() {
     const inventory = await listAlgoWallets();
@@ -166,27 +186,57 @@ function App({ variant = 'popup' }: AppProps) {
     let active = true;
     const wallet = algoWallets.find((item) => item.id === activeAlgoSeedId);
     setAlgoBalances({});
+    setAlgoBalanceError(null);
+    let checking = false;
     async function refresh() {
-      for (const address of Object.values(wallet?.addresses ?? {})) {
-        if (!active) return;
-        const result = await getAlgoBalance(
-          networkSettings!.algorand.algod,
-          address,
-          networkSettings!.algorand.network,
-        );
-        if (active)
-          setAlgoBalances((values) => ({
-            ...values,
-            [address]:
-              result.ok && result.algos !== undefined
-                ? `${result.algos.toLocaleString(undefined, { maximumFractionDigits: 6 })} ALGO`
-                : 'Unavailable',
-          }));
+      if (!active || checking || document.visibilityState !== 'visible') return;
+      checking = true;
+      try {
+        for (const address of Object.values(wallet?.addresses ?? {})) {
+          if (!active) return;
+          const result = await getAlgoBalance(
+            networkSettings!.algorand.algod,
+            address,
+            networkSettings!.algorand.network,
+          );
+          if (!active) return;
+          if (!result.ok || result.algos === undefined) {
+            setAlgoBalanceError(result.error ?? 'Unable to reach the configured Algorand node.');
+            setAlgoBalances((values) => ({
+              ...values,
+              [address]: values[address] ?? 'Unavailable',
+            }));
+            return;
+          }
+          const algos = result.algos;
+          if (active)
+            setAlgoBalances((values) => ({
+              ...values,
+              [address]: `${algos.toLocaleString(undefined, { maximumFractionDigits: 6 })} ALGO`,
+            }));
+        }
+        if (active) setAlgoBalanceError(null);
+      } catch (failure) {
+        console.error('Unable to load account balances', failure);
+        if (active) setAlgoBalanceError(nodeConnectionErrorMessage(failure));
+      } finally {
+        checking = false;
       }
     }
-    void refresh().catch((failure) => console.error('Unable to load account balances', failure));
+    algoBalanceRefresh.current = refresh;
+    const retry = () => {
+      void refresh();
+    };
+    void refresh();
+    const timer = window.setInterval(retry, 60_000);
+    window.addEventListener('focus', retry);
+    document.addEventListener('visibilitychange', retry);
     return () => {
       active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', retry);
+      document.removeEventListener('visibilitychange', retry);
+      algoBalanceRefresh.current = async () => {};
     };
   }, [activeAlgoSeedId, algoWallets, isUnlocked, networkSettings, selectedWalletType]);
 
@@ -380,6 +430,14 @@ function App({ variant = 'popup' }: AppProps) {
       if (!normalizedMnemonic) {
         throw new Error('Choose or enter a mnemonic first.');
       }
+      if (mnemonicMode === 'generate') {
+        if (!algoBackupConfirm) {
+          setAlgoBackupConfirm(true);
+          return;
+        }
+        if (!mnemonicBackupMatches(normalizedMnemonic, algoBackupAnswers))
+          throw new Error('Backup words do not match.');
+      }
       const imported = await importAlgoMnemonic(normalizedMnemonic, sessionLockSecret);
       setIsSignedIn(true);
       setIsUnlocked(true);
@@ -387,6 +445,8 @@ function App({ variant = 'popup' }: AppProps) {
       setAddressIndex(0);
       setMnemonic('');
       setGeneratedMnemonic('');
+      setAlgoBackupConfirm(false);
+      setAlgoBackupAnswers(['', '', '']);
       setMnemonicMode(null);
       setAlgorandView('wallet');
       await refreshAlgoInventory();
@@ -449,6 +509,14 @@ function App({ variant = 'popup' }: AppProps) {
     setUnlockSecret('');
     setSessionLockSecret(null);
     setAddressIndex(0);
+    setMnemonicMode(null);
+    setMnemonic('');
+    setGeneratedMnemonic('');
+    setAlgoBackupConfirm(false);
+    setAlgoBackupAnswers(['', '', '']);
+    setMoneroSetupMode(null);
+    setMoneroBackupConfirm(false);
+    setMoneroBackupAnswers(['', '', '']);
     setSelectedWalletType('algorand');
     setMoneroMaterial(null);
     setRecoveredMaterial(null);
@@ -501,6 +569,8 @@ function App({ variant = 'popup' }: AppProps) {
 
   function onSelectMoneroSetupMode(mode: 'generate' | 'import') {
     setError(null);
+    setMoneroBackupConfirm(false);
+    setMoneroBackupAnswers(['', '', '']);
     setMoneroSetupMode(mode);
     setImportedPrivateSpendKey('');
     setMoneroHistory('used');
@@ -518,6 +588,15 @@ function App({ variant = 'popup' }: AppProps) {
     try {
       if (!sessionLockSecret || !networkSettings) {
         throw new Error('Unlock with your password or PIN first.');
+      }
+      if (moneroSetupMode === 'generate') {
+        if (!moneroMaterial) throw new Error('Generate Monero key material first.');
+        if (!moneroBackupConfirm) {
+          setMoneroBackupConfirm(true);
+          return;
+        }
+        if (!mnemonicBackupMatches(generatedMoneroMnemonic, moneroBackupAnswers))
+          throw new Error('Backup words do not match.');
       }
       const importedValue = importedPrivateSpendKey.trim();
       const material =
@@ -569,6 +648,8 @@ function App({ variant = 'popup' }: AppProps) {
       setMoneroView('wallet');
       setMoneroSetupMode(null);
       setImportedPrivateSpendKey('');
+      setMoneroBackupConfirm(false);
+      setMoneroBackupAnswers(['', '', '']);
       setCombinedAddressFromPriv('');
       setCombinedAddressFromPublic('');
     } catch (err) {
@@ -711,6 +792,20 @@ function App({ variant = 'popup' }: AppProps) {
 
   async function onBack() {
     setError(null);
+    if (selectedWalletType === 'bitcoin') {
+      setBitcoinView('wallet');
+      return;
+    }
+    if (selectedWalletType === 'algorand' && algoBackupConfirm) {
+      setAlgoBackupConfirm(false);
+      setAlgoBackupAnswers(['', '', '']);
+      return;
+    }
+    if (selectedWalletType === 'monero' && moneroBackupConfirm) {
+      setMoneroBackupConfirm(false);
+      setMoneroBackupAnswers(['', '', '']);
+      return;
+    }
     if (
       selectedWalletType === 'leakswap' &&
       (moneroView === 'combine' || moneroView === 'recover')
@@ -737,12 +832,10 @@ function App({ variant = 'popup' }: AppProps) {
       return;
     }
     if (selectedWalletType === 'monero' && moneroView === 'add') {
-      setSelectedWalletType('algorand');
-      setAlgorandView('wallet');
       return;
     }
     if (selectedWalletType === 'monero' && moneroView !== 'wallet') {
-      setMoneroView('wallet');
+      setMoneroView(moneroWallets.length > 0 ? 'wallet' : 'add');
       setRecoveredMaterial(null);
       return;
     }
@@ -779,6 +872,8 @@ function App({ variant = 'popup' }: AppProps) {
 
   function onSelectMnemonicMode(mode: 'generate' | 'existing') {
     setError(null);
+    setAlgoBackupConfirm(false);
+    setAlgoBackupAnswers(['', '', '']);
     setMnemonicMode(mode);
     if (mode === 'generate') {
       setMnemonic('');
@@ -790,889 +885,1032 @@ function App({ variant = 'popup' }: AppProps) {
 
   function onGenerateNewMnemonic() {
     setError(null);
+    setAlgoBackupConfirm(false);
+    setAlgoBackupAnswers(['', '', '']);
     setGeneratedMnemonic(bip39.generateMnemonic(wordlist, 256));
   }
 
   return (
-    <main className={variant === 'full' ? 'popup-root full-root' : 'popup-root'}>
-      <div className="app-header">
-        <div className="app-header-leading">
-          {isUnlocked &&
-          (selectedWalletType === 'algorand'
-            ? algorandView !== 'wallet' || mnemonicMode !== null
-            : selectedWalletType === 'leakswap'
-              ? moneroView === 'combine' || moneroView === 'recover'
-              : moneroView !== 'wallet') ? (
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={onBack}
-              title="Back"
-              aria-label="Back"
-            >
-              <ArrowLeft size={18} />
-            </button>
-          ) : null}
-          <h1>Zebgen Wallet</h1>
-        </div>
-        <div className="header-actions">
-          {isUnlocked && selectedWalletType !== 'leakswap' ? (
-            <button
-              type="button"
-              className="icon-btn"
-              title="Network settings"
-              aria-label="Network settings"
-              onClick={() => {
-                if (selectedWalletType === 'algorand') setAlgorandView('settings');
-                else setMoneroView('settings');
-              }}
-            >
-              <Settings size={18} />
-            </button>
-          ) : null}
-          {isUnlocked ? (
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={onLockWallet}
-              title="Lock wallet"
-              aria-label="Lock wallet"
-            >
-              <LockKeyhole size={18} />
-            </button>
-          ) : null}
-          {variant === 'popup' ? (
-            <button
-              type="button"
-              className="icon-btn"
-              title="Open in full window"
-              aria-label="Open in full window"
-              onClick={() => {
-                browser.tabs.create({ url: browser.runtime.getURL('/dashboard.html') });
-                window.close();
-              }}
-            >
-              <Maximize2 size={18} />
-            </button>
-          ) : null}
-        </div>
-      </div>
-
+    <main
+      className={`${variant === 'full' ? 'popup-root full-root' : 'popup-root'}${isUnlocked ? ' has-navigation' : ''}`}
+    >
       {isUnlocked ? (
         <nav className="chain-tabs" aria-label="Wallet navigation">
-          <button
-            type="button"
-            aria-pressed={selectedWalletType === 'algorand'}
-            onClick={() => {
-              setError(null);
-              setSelectedWalletType('algorand');
-              setAlgorandView('wallet');
-              setMoneroView('wallet');
-              setRecoveredMaterial(null);
-            }}
-          >
-            <img src={algorandLogo} alt="" />
-            Algorand
-          </button>
-          <button
-            type="button"
-            aria-pressed={selectedWalletType === 'monero'}
-            onClick={() => {
-              setAlgorandView('wallet');
-              setRecoveredMaterial(null);
-              onSelectMonero();
-            }}
-          >
-            <img src={moneroLogo} alt="" />
-            Monero
-          </button>
-          <button
-            type="button"
-            aria-pressed={selectedWalletType === 'leakswap'}
-            onClick={() => {
-              setError(null);
-              setRecoveredMaterial(null);
-              setMoneroView('wallet');
-              setSelectedWalletType('leakswap');
-            }}
-          >
-            <ArrowLeftRight size={18} />
-            LeakSwap
-          </button>
+          <div className="navigation-groups">
+            <div className="navigation-group" role="group" aria-label="Chains">
+              <span className="navigation-group-title">Chains</span>
+              <button
+                type="button"
+                aria-label="Algorand"
+                aria-pressed={selectedWalletType === 'algorand'}
+                onClick={() => {
+                  setError(null);
+                  setSelectedWalletType('algorand');
+                  setAlgorandView('wallet');
+                  setMoneroView('wallet');
+                  setRecoveredMaterial(null);
+                }}
+              >
+                <img src={algorandLogo} alt="" />
+                <span className="navigation-tooltip" role="tooltip">
+                  Algorand
+                </span>
+              </button>
+              <button
+                type="button"
+                aria-label="Monero"
+                aria-pressed={selectedWalletType === 'monero'}
+                onClick={() => {
+                  setAlgorandView('wallet');
+                  setRecoveredMaterial(null);
+                  onSelectMonero();
+                }}
+              >
+                <img src={moneroLogo} alt="" />
+                <span className="navigation-tooltip" role="tooltip">
+                  Monero
+                </span>
+              </button>
+              <button
+                type="button"
+                aria-label="Bitcoin"
+                aria-pressed={selectedWalletType === 'bitcoin'}
+                onClick={() => {
+                  setError(null);
+                  setRecoveredMaterial(null);
+                  setBitcoinView('wallet');
+                  setSelectedWalletType('bitcoin');
+                }}
+              >
+                <img src={bitcoinLogo} alt="" />
+                <span className="navigation-tooltip" role="tooltip">
+                  Bitcoin
+                </span>
+              </button>
+            </div>
+            <div className="navigation-group" role="group" aria-label="Applications">
+              <span className="navigation-group-title">Applications</span>
+              <button
+                type="button"
+                aria-label="LeakSwap"
+                aria-pressed={selectedWalletType === 'leakswap'}
+                onClick={() => {
+                  setError(null);
+                  setRecoveredMaterial(null);
+                  setMoneroView('wallet');
+                  setSelectedWalletType('leakswap');
+                }}
+              >
+                <img src={leakswapLogo} alt="" className="leakswap-navigation-logo" />
+                <span className="navigation-tooltip" role="tooltip">
+                  LeakSwap
+                </span>
+              </button>
+            </div>
+          </div>
         </nav>
       ) : null}
-
-      {isUnlocked &&
-      selectedWalletType === 'monero' &&
-      moneroWallets.length > 0 &&
-      moneroView !== 'add' ? (
-        <div className="account-selector">
-          <label htmlFor="monero-wallet-selector">Wallet</label>
-          <select
-            id="monero-wallet-selector"
-            value={activeMoneroWalletId ?? ''}
-            onChange={(event) => onSelectMoneroWallet(Number(event.target.value))}
-          >
-            {moneroWallets.map((wallet, index) => (
-              <option key={wallet.id} value={wallet.id}>
-                Wallet {index + 1} · {wallet.address.slice(0, 6)}...{wallet.address.slice(-6)}
-              </option>
-            ))}
-          </select>
+      <div className="wallet-content">
+        <div className="app-header">
+          <div className="app-header-leading">
+            {isUnlocked &&
+            (selectedWalletType === 'algorand'
+              ? algorandView !== 'wallet' || mnemonicMode !== null
+              : selectedWalletType === 'bitcoin'
+                ? bitcoinView !== 'wallet'
+                : selectedWalletType === 'leakswap'
+                  ? moneroView === 'combine' || moneroView === 'recover'
+                  : selectedWalletType === 'monero' &&
+                    moneroView !== 'wallet' &&
+                    (moneroView !== 'add' ||
+                      moneroSetupMode !== null ||
+                      moneroWallets.length > 0)) ? (
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={onBack}
+                title="Back"
+                aria-label="Back"
+              >
+                <ArrowLeft size={18} />
+              </button>
+            ) : null}
+            <h1>Zebgen Wallet</h1>
+          </div>
+          <div className="header-actions">
+            {isUnlocked &&
+            (selectedWalletType === 'algorand' ||
+              selectedWalletType === 'monero' ||
+              selectedWalletType === 'bitcoin') ? (
+              <button
+                type="button"
+                className="icon-btn"
+                title="Network settings"
+                aria-label="Network settings"
+                onClick={() => {
+                  if (selectedWalletType === 'algorand') setAlgorandView('settings');
+                  else if (selectedWalletType === 'monero') setMoneroView('settings');
+                  else setBitcoinView('settings');
+                }}
+              >
+                <Settings size={18} />
+              </button>
+            ) : null}
+            {isUnlocked ? (
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={onLockWallet}
+                title="Lock wallet"
+                aria-label="Lock wallet"
+              >
+                <LockKeyhole size={18} />
+              </button>
+            ) : null}
+            {variant === 'popup' ? (
+              <button
+                type="button"
+                className="icon-btn"
+                title="Open in full window"
+                aria-label="Open in full window"
+                onClick={() => {
+                  browser.tabs.create({ url: browser.runtime.getURL('/dashboard.html') });
+                  window.close();
+                }}
+              >
+                <Maximize2 size={18} />
+              </button>
+            ) : null}
+          </div>
         </div>
-      ) : null}
 
-      {isUnlocked && selectedWalletType === 'algorand' && isSignedIn && algorandView !== 'add' ? (
-        <div>
-          <div className="account-selector">
-            <label htmlFor="algorand-wallet-selector">Wallet</label>
-            <select
-              id="algorand-wallet-selector"
-              value={activeAlgoSeedId ?? ''}
-              disabled={isDerivingAddress}
-              onChange={async (event) => {
-                if (!sessionLockSecret) return;
-                setIsDerivingAddress(true);
-                setError(null);
-                try {
-                  const address = await selectAlgoWallet(
-                    Number(event.target.value),
-                    sessionLockSecret,
-                  );
-                  setAlgoAddress(address);
-                  setAddressIndex(0);
-                  setAlgorandView('wallet');
-                  await refreshAlgoInventory();
-                } catch (failure) {
-                  setError(failure instanceof Error ? failure.message : 'Unable to select wallet.');
-                } finally {
-                  setIsDerivingAddress(false);
-                }
+        {isUnlocked && selectedWalletType === 'bitcoin' && sessionLockSecret ? (
+          bitcoinView === 'settings' ? (
+            <BitcoinNetworkSettings initialNetwork={bitcoinNetwork} />
+          ) : bitcoinView === 'transaction' && bitcoinSendWallet ? (
+            <section className="card">
+              <h2 className="chain-title">
+                <img className="chain-logo" src={bitcoinLogo} alt="" />
+                Send BTC
+              </h2>
+              <TransactionBuilder
+                key={bitcoinSendWallet.address}
+                chain="bitcoin"
+                sender={bitcoinSendWallet.address}
+                walletId={bitcoinSendWallet.id}
+                network={bitcoinSendWallet.network}
+                lockSecret={sessionLockSecret}
+              />
+            </section>
+          ) : (
+            <BitcoinWalletPanel
+              lockSecret={sessionLockSecret}
+              onNetworkChange={setBitcoinNetwork}
+              onOpenSettings={() => setBitcoinView('settings')}
+              onSend={(wallet) => {
+                setBitcoinSendWallet(wallet);
+                setBitcoinView('transaction');
               }}
+            />
+          )
+        ) : null}
+
+        {isUnlocked &&
+        selectedWalletType === 'monero' &&
+        moneroWallets.length > 0 &&
+        moneroView !== 'add' ? (
+          <div className="account-selector">
+            <label htmlFor="monero-wallet-selector">Wallet</label>
+            <select
+              id="monero-wallet-selector"
+              value={activeMoneroWalletId ?? ''}
+              onChange={(event) => onSelectMoneroWallet(Number(event.target.value))}
             >
-              {algoWallets.map((wallet, index) => (
+              {moneroWallets.map((wallet, index) => (
                 <option key={wallet.id} value={wallet.id}>
                   Wallet {index + 1} · {wallet.address.slice(0, 6)}...{wallet.address.slice(-6)}
                 </option>
               ))}
             </select>
           </div>
-          <div className="account-selector">
-            <label htmlFor="algorand-address-selector">Address</label>
-            <select
-              id="algorand-address-selector"
-              value={addressIndex}
-              disabled={isDerivingAddress}
-              onChange={(event) => onSelectAddressIndex(Number(event.target.value))}
-            >
-              {Object.entries(
-                algoWallets.find((wallet) => wallet.id === activeAlgoSeedId)?.addresses ?? {},
-              ).map(([index, address]) => (
-                <option key={index} value={index}>
-                  {Number(index) + 1} · {address.slice(0, 4)}...{address.slice(-4)} ·{' '}
-                  {algoBalances[address] ?? 'Loading...'}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-      ) : null}
+        ) : null}
 
-      {isLoading ? <p>Loading wallet state...</p> : null}
-
-      {walletLoadError ? (
-        <section className="card" role="alert">
-          <h2>Wallet storage unavailable</h2>
-          <p>Unable to read your wallet. This does not mean your wallet is empty.</p>
-          <p>Do not reset the extension or create a replacement wallet to resolve this error.</p>
-          <p className="error">{walletLoadError}</p>
-          <button type="button" onClick={() => window.location.reload()}>
-            Retry
-          </button>
-        </section>
-      ) : null}
-
-      {!isLoading && !walletLoadError && !isLockConfigured ? (
-        <section className="card">
-          <h2>Create Wallet Password or PIN</h2>
-          <p className="hint">This one credential unlocks access to all mnemonic operations.</p>
-
-          <form className="import-form" onSubmit={onCreateLock}>
-            <label htmlFor="setup-secret">Password or PIN</label>
-            <input
-              id="setup-secret"
-              type="password"
-              value={setupSecret}
-              onChange={(event) => setSetupSecret(event.target.value)}
-              placeholder="Create wallet password or PIN"
-              required
-            />
-
-            <label htmlFor="setup-secret-confirm">Confirm</label>
-            <input
-              id="setup-secret-confirm"
-              type="password"
-              value={setupSecretConfirm}
-              onChange={(event) => setSetupSecretConfirm(event.target.value)}
-              placeholder="Confirm password or PIN"
-              required
-            />
-
-            <button type="submit" disabled={isSettingLock}>
-              {isSettingLock ? 'Saving...' : 'Set Wallet Lock'}
-            </button>
-          </form>
-        </section>
-      ) : null}
-
-      {!isLoading && isLockConfigured && !isUnlocked ? (
-        <section className="card">
-          <h2>Unlock Wallet</h2>
-          <p className="hint">Enter your password or PIN to access mnemonic and wallet data.</p>
-
-          <form className="import-form" onSubmit={onUnlockWallet}>
-            <label htmlFor="unlock-secret">Password or PIN</label>
-            <input
-              id="unlock-secret"
-              type="password"
-              value={unlockSecret}
-              onChange={(event) => setUnlockSecret(event.target.value)}
-              placeholder="Enter your password or PIN"
-              required
-            />
-
-            <button type="submit" disabled={isUnlocking}>
-              {isUnlocking ? 'Unlocking...' : 'Unlock'}
-            </button>
-          </form>
-        </section>
-      ) : null}
-
-      {!isLoading &&
-      isLockConfigured &&
-      isUnlocked &&
-      selectedWalletType === 'algorand' &&
-      isSignedIn &&
-      algorandView === 'wallet' ? (
-        <section className="card">
-          <h2 className="chain-title">
-            <img className="chain-logo" src={algorandLogo} alt="" />
-            Algorand Address
-          </h2>
-          {networkSettings ? (
-            <>
-              <AlgorandAddressCard
-                address={algoAddress}
-                addressPreview={addressPreview}
-                addressIndex={addressIndex}
-                derivationPath={getAlgoDerivationPath(addressIndex)}
-                settings={networkSettings}
-                onChangeNetwork={switchAlgorandNetwork}
-                onOpenSettings={() => setAlgorandView('settings')}
+        {isUnlocked && selectedWalletType === 'algorand' && isSignedIn && algorandView !== 'add' ? (
+          <div>
+            {algoBalanceError ? (
+              <NodeConnectionAlert
+                chain="Algorand"
+                message={`${algoBalanceError}${Object.values(algoBalances).some((value) => value.endsWith('ALGO')) ? ' Showing last verified balances; updates could not be checked.' : ''}`}
+                onRetry={() => void algoBalanceRefresh.current()}
               />
-              {algoAddress && sessionLockSecret ? (
-                <AlgorandAssets
-                  key={JSON.stringify([algoAddress, networkSettings.algorand])}
+            ) : null}
+            <div className="account-selector">
+              <label htmlFor="algorand-wallet-selector">Wallet</label>
+              <select
+                id="algorand-wallet-selector"
+                value={activeAlgoSeedId ?? ''}
+                disabled={isDerivingAddress}
+                onChange={async (event) => {
+                  if (!sessionLockSecret) return;
+                  setIsDerivingAddress(true);
+                  setError(null);
+                  try {
+                    const address = await selectAlgoWallet(
+                      Number(event.target.value),
+                      sessionLockSecret,
+                    );
+                    setAlgoAddress(address);
+                    setAddressIndex(0);
+                    setAlgorandView('wallet');
+                    await refreshAlgoInventory();
+                  } catch (failure) {
+                    setError(
+                      failure instanceof Error ? failure.message : 'Unable to select wallet.',
+                    );
+                  } finally {
+                    setIsDerivingAddress(false);
+                  }
+                }}
+              >
+                {algoWallets.map((wallet, index) => (
+                  <option key={wallet.id} value={wallet.id}>
+                    Wallet {index + 1} · {wallet.address.slice(0, 6)}...{wallet.address.slice(-6)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="account-selector">
+              <label htmlFor="algorand-address-selector">Address</label>
+              <select
+                id="algorand-address-selector"
+                value={addressIndex}
+                disabled={isDerivingAddress}
+                onChange={(event) => onSelectAddressIndex(Number(event.target.value))}
+              >
+                {Object.entries(
+                  algoWallets.find((wallet) => wallet.id === activeAlgoSeedId)?.addresses ?? {},
+                ).map(([index, address]) => (
+                  <option key={index} value={index}>
+                    {Number(index) + 1} · {address.slice(0, 4)}...{address.slice(-4)} ·{' '}
+                    {algoBalances[address] ?? (algoBalanceError ? 'Unavailable' : 'Loading...')}
+                    {algoBalanceError && algoBalances[address]?.endsWith('ALGO')
+                      ? ' (last verified, out of date)'
+                      : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        ) : null}
+
+        {isLoading ? <p>Loading wallet state...</p> : null}
+
+        {walletLoadError ? (
+          <section className="card" role="alert">
+            <h2>Wallet storage unavailable</h2>
+            <p>Unable to read your wallet. This does not mean your wallet is empty.</p>
+            <p>Do not reset the extension or create a replacement wallet to resolve this error.</p>
+            <p className="error">{walletLoadError}</p>
+            <button type="button" onClick={() => window.location.reload()}>
+              Retry
+            </button>
+          </section>
+        ) : null}
+
+        {!isLoading && !walletLoadError && !isLockConfigured ? (
+          <section className="card">
+            <h2>Create Wallet Password or PIN</h2>
+            <p className="hint">This one credential unlocks access to all mnemonic operations.</p>
+
+            <form className="import-form" onSubmit={onCreateLock}>
+              <label htmlFor="setup-secret">Password or PIN</label>
+              <input
+                id="setup-secret"
+                type="password"
+                value={setupSecret}
+                onChange={(event) => setSetupSecret(event.target.value)}
+                placeholder="Create wallet password or PIN"
+                required
+              />
+
+              <label htmlFor="setup-secret-confirm">Confirm</label>
+              <input
+                id="setup-secret-confirm"
+                type="password"
+                value={setupSecretConfirm}
+                onChange={(event) => setSetupSecretConfirm(event.target.value)}
+                placeholder="Confirm password or PIN"
+                required
+              />
+
+              <button type="submit" disabled={isSettingLock}>
+                {isSettingLock ? 'Saving...' : 'Set Wallet Lock'}
+              </button>
+            </form>
+          </section>
+        ) : null}
+
+        {!isLoading && isLockConfigured && !isUnlocked ? (
+          <section className="card">
+            <h2>Unlock Wallet</h2>
+            <p className="hint">Enter your password or PIN to access mnemonic and wallet data.</p>
+
+            <form className="import-form" onSubmit={onUnlockWallet}>
+              <label htmlFor="unlock-secret">Password or PIN</label>
+              <input
+                id="unlock-secret"
+                type="password"
+                value={unlockSecret}
+                onChange={(event) => setUnlockSecret(event.target.value)}
+                placeholder="Enter your password or PIN"
+                required
+              />
+
+              <button type="submit" disabled={isUnlocking}>
+                {isUnlocking ? 'Unlocking...' : 'Unlock'}
+              </button>
+            </form>
+          </section>
+        ) : null}
+
+        {!isLoading &&
+        isLockConfigured &&
+        isUnlocked &&
+        selectedWalletType === 'algorand' &&
+        isSignedIn &&
+        algorandView === 'wallet' ? (
+          <section className="card">
+            <h2 className="chain-title">
+              <img className="chain-logo" src={algorandLogo} alt="" />
+              Algorand Address
+            </h2>
+            {networkSettings ? (
+              <>
+                <AlgorandAddressCard
                   address={algoAddress}
+                  addressPreview={addressPreview}
                   addressIndex={addressIndex}
-                  lockSecret={sessionLockSecret}
-                  network={networkSettings.algorand.network}
-                  endpoint={networkSettings.algorand.algod}
+                  derivationPath={getAlgoDerivationPath(addressIndex)}
+                  settings={networkSettings}
+                  onChangeNetwork={switchAlgorandNetwork}
+                  onOpenSettings={() => setAlgorandView('settings')}
+                />
+                {algoAddress && sessionLockSecret ? (
+                  <AlgorandAssets
+                    key={JSON.stringify([algoAddress, networkSettings.algorand])}
+                    address={algoAddress}
+                    addressIndex={addressIndex}
+                    lockSecret={sessionLockSecret}
+                    network={networkSettings.algorand.network}
+                    endpoint={networkSettings.algorand.algod}
+                  />
+                ) : null}
+              </>
+            ) : (
+              <p className="hint">Loading network...</p>
+            )}
+            <div className="wallet-action-grid primary-actions">
+              <button
+                className="secondary"
+                type="button"
+                onClick={() => setAlgorandView('transaction')}
+              >
+                <ArrowUpRight size={18} />
+                Send ALGO
+              </button>
+              <button
+                className="secondary"
+                type="button"
+                onClick={() => setAlgorandView('receive')}
+              >
+                <ArrowDownLeft size={18} />
+                Receive
+              </button>
+            </div>
+            <div className="wallet-action-grid">
+              <button
+                className="secondary"
+                type="button"
+                disabled={isDerivingAddress}
+                onClick={() => onSelectAddressIndex(lastAddressIndex + 1)}
+              >
+                <Plus size={18} />
+                {isDerivingAddress ? 'Adding Address...' : 'Add Address'}
+              </button>
+              <button
+                className="secondary"
+                type="button"
+                disabled={isDerivingAddress}
+                onClick={() => {
+                  setMnemonicMode(null);
+                  setMnemonic('');
+                  setGeneratedMnemonic('');
+                  setAlgorandView('add');
+                }}
+              >
+                <Plus size={18} />
+                Add wallet
+              </button>
+            </div>
+          </section>
+        ) : null}
+
+        {isUnlocked &&
+        selectedWalletType === 'algorand' &&
+        isSignedIn &&
+        algorandView === 'receive' &&
+        algoAddress &&
+        networkSettings ? (
+          <Receive
+            chain="algorand"
+            address={algoAddress}
+            network={networkSettings.algorand.network}
+          />
+        ) : null}
+        {isUnlocked && selectedWalletType === 'algorand' && algorandView === 'settings' ? (
+          <section>
+            <h2>Algorand settings</h2>
+            {networkSettings ? (
+              <NetworkSettingsPanel
+                chain="algorand"
+                settings={networkSettings}
+                onChange={updateNetworkSettings}
+              />
+            ) : null}
+            <h2>Monero network settings</h2>
+            {networkSettings ? (
+              <NetworkSettingsPanel
+                chain="monero"
+                settings={networkSettings}
+                onChange={updateNetworkSettings}
+              />
+            ) : null}
+            <RevealSeedPhrase />
+          </section>
+        ) : null}
+
+        {!isLoading &&
+        isUnlocked &&
+        selectedWalletType === 'algorand' &&
+        isSignedIn &&
+        algorandView === 'transaction' ? (
+          <section className="card">
+            <h2 className="chain-title">
+              <img className="chain-logo" src={algorandLogo} alt="" />
+              Send ALGO
+            </h2>
+            {networkSettings && sessionLockSecret && algoAddress ? (
+              <TransactionBuilder
+                key={`${algoAddress}-${networkSettings.algorand.network}`}
+                chain="algorand"
+                sender={algoAddress}
+                addressIndex={addressIndex}
+                lockSecret={sessionLockSecret}
+                endpoint={networkSettings.algorand.algod}
+                network={networkSettings.algorand.network}
+              />
+            ) : (
+              <p className="hint">Loading transaction builder...</p>
+            )}
+          </section>
+        ) : null}
+
+        {!isLoading &&
+        isLockConfigured &&
+        isUnlocked &&
+        selectedWalletType === 'algorand' &&
+        ((!isSignedIn && algorandView === 'wallet') || algorandView === 'add') ? (
+          <section className="card">
+            <h2 className="chain-title">
+              <img className="chain-logo" src={algorandLogo} alt="" />
+              {algoBackupConfirm ? 'Confirm backup' : 'Add Algorand address?'}
+            </h2>
+            {!algoBackupConfirm ? (
+              <p className="hint">
+                Generate a new 24-word Algorand mnemonic or import an existing mnemonic.
+              </p>
+            ) : null}
+
+            <form className="import-form" onSubmit={onImportMnemonic}>
+              {mnemonicMode === null ? (
+                <div className="seed-choice-group" role="group" aria-label="Mnemonic source">
+                  <button
+                    type="button"
+                    className="choice-button"
+                    onClick={() => onSelectMnemonicMode('generate')}
+                  >
+                    <Plus size={18} />
+                    Generate mnemonic
+                  </button>
+                  <button
+                    type="button"
+                    className="choice-button"
+                    onClick={() => onSelectMnemonicMode('existing')}
+                  >
+                    <Download size={18} />
+                    Import mnemonic
+                  </button>
+                </div>
+              ) : null}
+
+              {mnemonicMode === 'existing' ? (
+                <>
+                  <label htmlFor="mnemonic">Mnemonic</label>
+                  <textarea
+                    id="mnemonic"
+                    className={`mnemonic-input mnemonic-${mnemonicValidationState}`}
+                    value={mnemonic}
+                    onChange={(event) => setMnemonic(event.target.value)}
+                    placeholder="Enter your 24 word mnemonic"
+                    rows={4}
+                    required
+                  />
+                </>
+              ) : null}
+
+              {mnemonicMode === 'generate' && !algoBackupConfirm ? (
+                <>
+                  <p className="hint">Recovery mnemonic</p>
+                  <p className="seed-warning">
+                    Write down these 24 words in order and keep them somewhere safe offline. They
+                    recover your Algorand wallet. Never share them.
+                  </p>
+                  <MnemonicWords mnemonic={generatedMnemonic} label="Generated Algorand mnemonic" />
+                  <button type="button" className="secondary" onClick={onGenerateNewMnemonic}>
+                    <RefreshCw size={18} />
+                    Regenerate mnemonic
+                  </button>
+                </>
+              ) : null}
+
+              {algoBackupConfirm ? (
+                <MnemonicConfirmation
+                  mnemonic={generatedMnemonic}
+                  prefix="algorand"
+                  answers={algoBackupAnswers}
+                  onChange={setAlgoBackupAnswers}
                 />
               ) : null}
-            </>
-          ) : (
-            <p className="hint">Loading network...</p>
-          )}
-          <div className="wallet-action-grid primary-actions">
-            <button
-              className="secondary"
-              type="button"
-              onClick={() => setAlgorandView('transaction')}
-            >
-              <ArrowUpRight size={18} />
-              Send ALGO
-            </button>
-            <button className="secondary" type="button" onClick={() => setAlgorandView('receive')}>
-              <ArrowDownLeft size={18} />
-              Receive
-            </button>
-          </div>
-          <div className="wallet-action-grid">
-            <button
-              className="secondary"
-              type="button"
-              disabled={isDerivingAddress}
-              onClick={() => onSelectAddressIndex(lastAddressIndex + 1)}
-            >
-              <Plus size={18} />
-              {isDerivingAddress ? 'Adding Address...' : 'Add Address'}
-            </button>
-            <button
-              className="secondary"
-              type="button"
-              disabled={isDerivingAddress}
-              onClick={() => {
-                setMnemonicMode(null);
-                setMnemonic('');
-                setGeneratedMnemonic('');
-                setAlgorandView('add');
-              }}
-            >
-              <Plus size={18} />
-              Add wallet
-            </button>
-          </div>
-        </section>
-      ) : null}
 
-      {isUnlocked &&
-      selectedWalletType === 'algorand' &&
-      isSignedIn &&
-      algorandView === 'receive' &&
-      algoAddress &&
-      networkSettings ? (
-        <Receive
-          chain="algorand"
-          address={algoAddress}
-          network={networkSettings.algorand.network}
-        />
-      ) : null}
-      {isUnlocked && selectedWalletType === 'algorand' && algorandView === 'settings' ? (
-        <section>
-          <h2>Algorand settings</h2>
-          {networkSettings ? (
-            <NetworkSettingsPanel
-              chain="algorand"
-              settings={networkSettings}
-              onChange={updateNetworkSettings}
-            />
-          ) : null}
-          <h2>Monero network settings</h2>
-          {networkSettings ? (
-            <NetworkSettingsPanel
-              chain="monero"
-              settings={networkSettings}
-              onChange={updateNetworkSettings}
-            />
-          ) : null}
-          <RevealSeedPhrase />
-        </section>
-      ) : null}
+              {mnemonicMode !== null ? (
+                <button
+                  type="submit"
+                  disabled={isSubmitting || mnemonicValidationState !== 'valid'}
+                >
+                  {isSubmitting
+                    ? 'Encrypting...'
+                    : mnemonicMode === 'generate' && !algoBackupConfirm
+                      ? 'Continue'
+                      : 'Encrypt and Save'}
+                </button>
+              ) : null}
+            </form>
+          </section>
+        ) : null}
 
-      {!isLoading &&
-      isUnlocked &&
-      selectedWalletType === 'algorand' &&
-      isSignedIn &&
-      algorandView === 'transaction' ? (
-        <section className="card">
-          <h2 className="chain-title">
-            <img className="chain-logo" src={algorandLogo} alt="" />
-            Send ALGO
-          </h2>
-          {networkSettings && sessionLockSecret && algoAddress ? (
-            <TransactionBuilder
-              key={`${algoAddress}-${networkSettings.algorand.network}`}
-              chain="algorand"
-              sender={algoAddress}
-              addressIndex={addressIndex}
-              lockSecret={sessionLockSecret}
-              endpoint={networkSettings.algorand.algod}
-              network={networkSettings.algorand.network}
-            />
-          ) : (
-            <p className="hint">Loading transaction builder...</p>
-          )}
-        </section>
-      ) : null}
-
-      {!isLoading &&
-      isLockConfigured &&
-      isUnlocked &&
-      selectedWalletType === 'algorand' &&
-      ((!isSignedIn && algorandView === 'wallet') || algorandView === 'add') ? (
-        <section className="card">
-          <h2 className="chain-title">
-            <img className="chain-logo" src={algorandLogo} alt="" />
-            Add Algorand address?
-          </h2>
-          <p className="hint">
-            Generate a new 24-word Algorand mnemonic or import an existing mnemonic.
-          </p>
-
-          <form className="import-form" onSubmit={onImportMnemonic}>
-            {mnemonicMode === null ? (
-              <div className="seed-choice-group" role="group" aria-label="Mnemonic source">
+        {!isLoading &&
+        isLockConfigured &&
+        isUnlocked &&
+        selectedWalletType === 'monero' &&
+        moneroView === 'add' ? (
+          <section className="card">
+            <h2 className="chain-title">
+              <img className="chain-logo" src={moneroLogo} alt="" />
+              {moneroBackupConfirm ? 'Confirm backup' : 'Add Monero address?'}
+            </h2>
+            {!moneroBackupConfirm ? (
+              <p className="hint">
+                Generate a new 25-word Monero mnemonic or import an existing mnemonic or private
+                spend key.
+              </p>
+            ) : null}
+            {moneroSetupMode === null ? (
+              <div className="seed-choice-group" role="group" aria-label="Monero key source">
                 <button
                   type="button"
                   className="choice-button"
-                  onClick={() => onSelectMnemonicMode('generate')}
+                  onClick={() => onSelectMoneroSetupMode('generate')}
                 >
+                  <Plus size={18} />
                   Generate mnemonic
                 </button>
                 <button
                   type="button"
                   className="choice-button"
-                  onClick={() => onSelectMnemonicMode('existing')}
+                  onClick={() => onSelectMoneroSetupMode('import')}
                 >
+                  <Download size={18} />
                   Import mnemonic
                 </button>
               </div>
-            ) : null}
-
-            {mnemonicMode === 'existing' ? (
-              <>
-                <label htmlFor="mnemonic">Mnemonic</label>
-                <textarea
-                  id="mnemonic"
-                  className={`mnemonic-input mnemonic-${mnemonicValidationState}`}
-                  value={mnemonic}
-                  onChange={(event) => setMnemonic(event.target.value)}
-                  placeholder="Enter your 24 word mnemonic"
-                  rows={4}
-                  required
-                />
-              </>
-            ) : null}
-
-            {mnemonicMode === 'generate' ? (
-              <>
-                <label htmlFor="generated-mnemonic">Recovery mnemonic</label>
-                <p className="seed-warning">
-                  Write down these 24 words in order and keep them somewhere safe offline. They
-                  recover your Algorand wallet. Never share them.
-                </p>
-                <textarea
-                  id="generated-mnemonic"
-                  className="mnemonic-input mnemonic-valid"
-                  value={generatedMnemonic}
-                  rows={4}
-                  readOnly
-                />
-                <button type="button" className="secondary" onClick={onGenerateNewMnemonic}>
-                  Regenerate mnemonic
+            ) : (
+              <form className="import-form" onSubmit={onSaveMoneroWallet}>
+                {moneroSetupMode === 'import' ? (
+                  <>
+                    <label htmlFor="monero-private-spend-key">Mnemonic or private spend key</label>
+                    <textarea
+                      id="monero-private-spend-key"
+                      className="mnemonic-input"
+                      value={importedPrivateSpendKey}
+                      onChange={(event) => setImportedPrivateSpendKey(event.target.value)}
+                      placeholder="Enter a 25-word Monero mnemonic or 64 hexadecimal characters"
+                      autoComplete="off"
+                      rows={4}
+                      required
+                    />
+                    <label htmlFor="monero-address-history">Address history</label>
+                    <select
+                      id="monero-address-history"
+                      value={moneroHistory}
+                      onChange={(event) =>
+                        setMoneroHistory(event.target.value as 'unused' | 'used')
+                      }
+                    >
+                      <option value="used">Has received funds before</option>
+                      <option value="unused">Never used</option>
+                    </select>
+                    {moneroHistory === 'used' ? (
+                      <>
+                        <label htmlFor="monero-scan-start">Where should scanning start?</label>
+                        <select
+                          id="monero-scan-start"
+                          required
+                          value={moneroScanStart}
+                          onChange={(event) =>
+                            setMoneroScanStart(event.target.value as '' | 'full' | 'height')
+                          }
+                        >
+                          <option value="" disabled>
+                            Choose a scan start
+                          </option>
+                          <option value="full">I don't know: scan full history (block 0)</option>
+                          <option value="height">Specific block height</option>
+                        </select>
+                        {moneroScanStart === 'height' ? (
+                          <>
+                            <label htmlFor="monero-import-height">Scan start block height</label>
+                            <input
+                              id="monero-import-height"
+                              inputMode="numeric"
+                              required
+                              value={importRestoreHeight}
+                              onChange={(event) =>
+                                setImportRestoreHeight(sanitizeBlockHeight(event.target.value))
+                              }
+                            />
+                          </>
+                        ) : null}
+                        <p className="hint">
+                          Use a block height from before this wallet first received funds on the
+                          selected network. A later height can miss deposits. If unsure, choose full
+                          history.
+                        </p>
+                      </>
+                    ) : null}
+                  </>
+                ) : null}
+                {moneroSetupMode === 'generate' && moneroMaterial && !moneroBackupConfirm ? (
+                  <>
+                    <p className="hint">Recovery mnemonic</p>
+                    <MnemonicWords
+                      mnemonic={generatedMoneroMnemonic}
+                      label="Generated Monero mnemonic"
+                    />
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => onSelectMoneroSetupMode('generate')}
+                    >
+                      <RefreshCw size={18} />
+                      Regenerate mnemonic
+                    </button>
+                    <p className="seed-warning">
+                      Store these 25 words offline. They recover this Monero address and its private
+                      spend key.
+                    </p>
+                  </>
+                ) : null}
+                {moneroBackupConfirm ? (
+                  <MnemonicConfirmation
+                    mnemonic={generatedMoneroMnemonic}
+                    prefix="monero"
+                    answers={moneroBackupAnswers}
+                    onChange={setMoneroBackupAnswers}
+                  />
+                ) : null}
+                <button type="submit" disabled={isSubmitting}>
+                  {isSubmitting
+                    ? 'Encrypting...'
+                    : moneroSetupMode === 'generate' && !moneroBackupConfirm
+                      ? 'Continue'
+                      : 'Encrypt and Save'}
                 </button>
-              </>
-            ) : null}
+              </form>
+            )}
+          </section>
+        ) : null}
 
-            {mnemonicMode !== null ? (
-              <button type="submit" disabled={isSubmitting || mnemonicValidationState !== 'valid'}>
-                {isSubmitting ? 'Encrypting...' : 'Encrypt and Save'}
-              </button>
-            ) : null}
-          </form>
-        </section>
-      ) : null}
-
-      {!isLoading &&
-      isLockConfigured &&
-      isUnlocked &&
-      selectedWalletType === 'monero' &&
-      moneroView === 'add' ? (
-        <section className="card">
-          <h2 className="chain-title">
-            <img className="chain-logo" src={moneroLogo} alt="" />
-            Add Monero address?
-          </h2>
-          <p className="hint">
-            Generate a new 25-word Monero mnemonic or import an existing mnemonic or private spend
-            key.
-          </p>
-          {moneroSetupMode === null ? (
-            <div className="seed-choice-group" role="group" aria-label="Monero key source">
+        {!isLoading &&
+        isUnlocked &&
+        selectedWalletType === 'monero' &&
+        moneroWallets.length > 0 &&
+        moneroView === 'wallet' ? (
+          <section className="card">
+            <h2 className="chain-title">
+              <img className="chain-logo" src={moneroLogo} alt="" />
+              Monero Address
+            </h2>
+            {networkSettings &&
+            moneroMaterial &&
+            activeMoneroWalletId !== null &&
+            activeMoneroWalletIndex >= 0 ? (
+              <MoneroAddressCard
+                material={moneroMaterial}
+                walletId={activeMoneroWalletId}
+                lockSecret={sessionLockSecret!}
+                pendingOutgoing={activeOutgoing?.pending ?? true}
+                outgoingConfirmedHeight={activeOutgoing?.confirmedHeight}
+                restoreHeight={walletRestoreHeight(
+                  moneroWallets[activeMoneroWalletIndex],
+                  networkSettings.monero.network,
+                )}
+                settings={networkSettings}
+                onChangeNetwork={switchMoneroNetwork}
+                onOpenSettings={() => setMoneroView('settings')}
+                addressPosition={activeMoneroWalletIndex}
+                addressCount={moneroWallets.length}
+                onPrev={() => onSelectMoneroWallet(moneroWallets[activeMoneroWalletIndex - 1].id)}
+                onNext={() => onSelectMoneroWallet(moneroWallets[activeMoneroWalletIndex + 1].id)}
+              />
+            ) : (
+              <p className="hint">Loading Monero wallet...</p>
+            )}
+            <div className="wallet-action-grid primary-actions">
               <button
                 type="button"
-                className="choice-button"
-                onClick={() => onSelectMoneroSetupMode('generate')}
+                className="secondary"
+                onClick={() => setMoneroView('transaction')}
               >
-                Generate mnemonic
+                <ArrowUpRight size={18} />
+                Send XMR
               </button>
-              <button
-                type="button"
-                className="choice-button"
-                onClick={() => onSelectMoneroSetupMode('import')}
-              >
-                Import mnemonic
+              <button type="button" className="secondary" onClick={() => setMoneroView('receive')}>
+                <ArrowDownLeft size={18} />
+                Receive
               </button>
             </div>
-          ) : (
-            <form className="import-form" onSubmit={onSaveMoneroWallet}>
-              {moneroSetupMode === 'import' ? (
-                <>
-                  <label htmlFor="monero-private-spend-key">Mnemonic or private spend key</label>
-                  <textarea
-                    id="monero-private-spend-key"
-                    className="mnemonic-input"
-                    value={importedPrivateSpendKey}
-                    onChange={(event) => setImportedPrivateSpendKey(event.target.value)}
-                    placeholder="Enter a 25-word Monero mnemonic or 64 hexadecimal characters"
-                    autoComplete="off"
-                    rows={4}
-                    required
-                  />
-                  <label htmlFor="monero-address-history">Address history</label>
-                  <select
-                    id="monero-address-history"
-                    value={moneroHistory}
-                    onChange={(event) => setMoneroHistory(event.target.value as 'unused' | 'used')}
-                  >
-                    <option value="used">Has received funds before</option>
-                    <option value="unused">Never used</option>
-                  </select>
-                  {moneroHistory === 'used' ? (
-                    <>
-                      <label htmlFor="monero-scan-start">Where should scanning start?</label>
-                      <select
-                        id="monero-scan-start"
-                        required
-                        value={moneroScanStart}
-                        onChange={(event) =>
-                          setMoneroScanStart(event.target.value as '' | 'full' | 'height')
-                        }
-                      >
-                        <option value="" disabled>
-                          Choose a scan start
-                        </option>
-                        <option value="full">I don't know: scan full history (block 0)</option>
-                        <option value="height">Specific block height</option>
-                      </select>
-                      {moneroScanStart === 'height' ? (
-                        <>
-                          <label htmlFor="monero-import-height">Scan start block height</label>
-                          <input
-                            id="monero-import-height"
-                            inputMode="numeric"
-                            required
-                            value={importRestoreHeight}
-                            onChange={(event) =>
-                              setImportRestoreHeight(sanitizeBlockHeight(event.target.value))
-                            }
-                          />
-                        </>
-                      ) : null}
-                      <p className="hint">
-                        Use a block height from before this wallet first received funds on the
-                        selected network. A later height can miss deposits. If unsure, choose full
-                        history.
-                      </p>
-                    </>
-                  ) : null}
-                </>
+            {networkSettings && moneroMaterial && sessionLockSecret ? (
+              <MoneroActivity
+                key={JSON.stringify([moneroMaterial.address, networkSettings.monero])}
+                address={moneroMaterial.address}
+                config={networkSettings.monero}
+                lockSecret={sessionLockSecret}
+                onStatusChange={setMoneroOutgoing}
+              />
+            ) : null}
+            <div className="wallet-action-grid">
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => {
+                  setMoneroSetupMode(null);
+                  setMoneroView('add');
+                }}
+              >
+                <Plus size={18} />
+                Add Address
+              </button>
+            </div>
+          </section>
+        ) : null}
+
+        {isUnlocked &&
+        selectedWalletType === 'leakswap' &&
+        moneroView !== 'combine' &&
+        moneroView !== 'recover' ? (
+          <LeakSwapPanel
+            key={`${networkSettings?.algorand.network}-${networkSettings?.algorand.algod.server}`}
+            lockSecret={sessionLockSecret}
+            onRecover={() => setMoneroView('recover')}
+          />
+        ) : null}
+        {isUnlocked &&
+        selectedWalletType === 'monero' &&
+        moneroMaterial &&
+        networkSettings &&
+        moneroView === 'receive' ? (
+          <Receive
+            chain="monero"
+            address={moneroMaterial.address}
+            network={networkSettings.monero.network}
+          />
+        ) : null}
+
+        {!isLoading &&
+        isUnlocked &&
+        selectedWalletType === 'monero' &&
+        moneroView === 'transaction' ? (
+          <section className="card">
+            <h2 className="chain-title">
+              <img className="chain-logo" src={moneroLogo} alt="" />
+              Send XMR
+            </h2>
+            {networkSettings &&
+            moneroMaterial &&
+            sessionLockSecret &&
+            activeMoneroWalletId !== null ? (
+              <TransactionBuilder
+                key={moneroMaterial.address}
+                chain="monero"
+                sender={moneroMaterial.address}
+                config={networkSettings.monero}
+                walletId={activeMoneroWalletId}
+                lockSecret={sessionLockSecret}
+                defaultRestoreHeight={walletRestoreHeight(
+                  moneroWallets[activeMoneroWalletIndex],
+                  networkSettings.monero.network,
+                )}
+              />
+            ) : (
+              <p className="hint">Loading transaction builder...</p>
+            )}
+          </section>
+        ) : null}
+
+        {!isLoading &&
+        isUnlocked &&
+        selectedWalletType === 'monero' &&
+        moneroView === 'settings' ? (
+          <section className="card">
+            <h2 className="chain-title">
+              <img className="chain-logo" src={moneroLogo} alt="" />
+              Monero Network Settings
+            </h2>
+            {networkSettings ? (
+              <NetworkSettingsPanel
+                chain="monero"
+                settings={networkSettings}
+                onChange={updateNetworkSettings}
+              />
+            ) : (
+              <p className="hint">Loading network settings...</p>
+            )}
+            {moneroMaterial ? (
+              <MoneroRecovery key={moneroMaterial.address} material={moneroMaterial} />
+            ) : null}
+          </section>
+        ) : null}
+
+        {!isLoading &&
+        isUnlocked &&
+        selectedWalletType === 'leakswap' &&
+        moneroView === 'combine' ? (
+          <section className="card">
+            <h2 className="chain-title">
+              <img className="chain-logo" src={moneroLogo} alt="" />
+              Combine Addresses
+            </h2>
+            <form
+              className="import-form flow-panel"
+              onSubmit={onComputeCombinedFromPrivateAndPublic}
+            >
+              <h3>Use your saved key</h3>
+              <label htmlFor="counterparty-private-view">Counterparty private view key</label>
+              <input
+                id="counterparty-private-view"
+                value={counterpartyPrivateViewKey}
+                onChange={(event) => setCounterpartyPrivateViewKey(event.target.value)}
+                required
+              />
+              <label htmlFor="counterparty-public-spend">Counterparty public spend key</label>
+              <input
+                id="counterparty-public-spend"
+                value={counterpartyPublicSpendKey}
+                onChange={(event) => setCounterpartyPublicSpendKey(event.target.value)}
+                required
+              />
+              <button type="submit" disabled={!moneroMaterial}>
+                Combine
+              </button>
+              {combinedAddressFromPriv ? (
+                <div className="receive-address">
+                  <code>{combinedAddressFromPriv}</code>
+                  <CopyValue value={combinedAddressFromPriv} label="combined address" />
+                </div>
               ) : null}
-              {moneroSetupMode === 'generate' && moneroMaterial ? (
-                <>
-                  <label htmlFor="generated-monero-mnemonic">Recovery mnemonic</label>
-                  <textarea
-                    id="generated-monero-mnemonic"
-                    className="mnemonic-input mnemonic-valid"
-                    value={generatedMoneroMnemonic}
-                    rows={4}
-                    readOnly
-                  />
-                  <button
-                    type="button"
-                    className="secondary"
-                    onClick={() => onSelectMoneroSetupMode('generate')}
-                  >
-                    Regenerate mnemonic
-                  </button>
-                  <p className="seed-warning">
-                    Store these 25 words offline. They recover this Monero address and its private
-                    spend key.
-                  </p>
-                </>
+            </form>
+            <form className="import-form flow-panel" onSubmit={onComputeCombinedFromPublic}>
+              <h3>Use two public key pairs</h3>
+              <label htmlFor="pub-spend-a">Public spend key A</label>
+              <input
+                id="pub-spend-a"
+                value={publicSpendKeyA}
+                onChange={(event) => setPublicSpendKeyA(event.target.value)}
+                required
+              />
+              <label htmlFor="pub-view-a">Public view key A</label>
+              <input
+                id="pub-view-a"
+                value={publicViewKeyA}
+                onChange={(event) => setPublicViewKeyA(event.target.value)}
+                required
+              />
+              <label htmlFor="pub-spend-b">Public spend key B</label>
+              <input
+                id="pub-spend-b"
+                value={publicSpendKeyB}
+                onChange={(event) => setPublicSpendKeyB(event.target.value)}
+                required
+              />
+              <label htmlFor="pub-view-b">Public view key B</label>
+              <input
+                id="pub-view-b"
+                value={publicViewKeyB}
+                onChange={(event) => setPublicViewKeyB(event.target.value)}
+                required
+              />
+              <button type="submit">Combine Public Keys</button>
+              {combinedAddressFromPublic ? (
+                <div className="receive-address">
+                  <code>{combinedAddressFromPublic}</code>
+                  <CopyValue value={combinedAddressFromPublic} label="combined address" />
+                </div>
               ) : null}
-              <button type="submit" disabled={isSubmitting}>
-                {isSubmitting ? 'Encrypting...' : 'Encrypt and Save'}
+            </form>
+          </section>
+        ) : null}
+
+        {!isLoading &&
+        isUnlocked &&
+        selectedWalletType === 'leakswap' &&
+        moneroView === 'recover' ? (
+          <section className="card">
+            <h2 className="chain-title">
+              <img className="chain-logo" src={moneroLogo} alt="" />
+              Recover Combined Wallet
+            </h2>
+            <p className="hint">
+              Add the counterparty's leaked private spend key to your saved key to gain full spend
+              and view control of the combined address.
+            </p>
+            <form className="import-form" onSubmit={onRecoverCombinedWallet}>
+              <label htmlFor="recovery-combined-address">Combined address</label>
+              <select
+                id="recovery-combined-address"
+                value={recoveryAddress}
+                disabled={isLoadingRecovery || isSubmitting}
+                onChange={(event) => {
+                  setRecoveryAddress(event.target.value);
+                  setRecoveredMaterial(null);
+                  setError(null);
+                }}
+              >
+                <option value="">
+                  {isLoadingRecovery ? 'Loading...' : 'Select saved address'}
+                </option>
+                {recoveryContexts.map((context) => (
+                  <option key={context.combinedAddress} value={context.combinedAddress}>
+                    {context.combinedAddress}
+                  </option>
+                ))}
+              </select>
+              {!isLoadingRecovery && recoveryContexts.length === 0 ? (
+                <p className="error">No saved swap context for this wallet and network.</p>
+              ) : null}
+              <label htmlFor="counterparty-private-spend">Counterparty private spend key</label>
+              <input
+                id="counterparty-private-spend"
+                value={counterpartyPrivateSpendKey}
+                onChange={(event) => {
+                  setCounterpartyPrivateSpendKey(event.target.value);
+                  setRecoveredMaterial(null);
+                  setError(null);
+                }}
+                placeholder="64 hexadecimal characters"
+                autoComplete="off"
+                disabled={isSubmitting}
+                required
+              />
+              <button
+                type="submit"
+                disabled={isLoadingRecovery || !recoveryAddress || isSubmitting}
+              >
+                Recover Full Key Material
               </button>
             </form>
-          )}
-        </section>
-      ) : null}
-
-      {!isLoading &&
-      isUnlocked &&
-      selectedWalletType === 'monero' &&
-      moneroWallets.length > 0 &&
-      moneroView === 'wallet' ? (
-        <section className="card">
-          <h2 className="chain-title">
-            <img className="chain-logo" src={moneroLogo} alt="" />
-            Monero Address
-          </h2>
-          {networkSettings &&
-          moneroMaterial &&
-          activeMoneroWalletId !== null &&
-          activeMoneroWalletIndex >= 0 ? (
-            <MoneroAddressCard
-              material={moneroMaterial}
-              walletId={activeMoneroWalletId}
-              lockSecret={sessionLockSecret!}
-              pendingOutgoing={activeOutgoing?.pending ?? true}
-              outgoingConfirmedHeight={activeOutgoing?.confirmedHeight}
-              restoreHeight={walletRestoreHeight(
-                moneroWallets[activeMoneroWalletIndex],
-                networkSettings.monero.network,
-              )}
-              settings={networkSettings}
-              onChangeNetwork={switchMoneroNetwork}
-              onOpenSettings={() => setMoneroView('settings')}
-              addressPosition={activeMoneroWalletIndex}
-              addressCount={moneroWallets.length}
-              onPrev={() => onSelectMoneroWallet(moneroWallets[activeMoneroWalletIndex - 1].id)}
-              onNext={() => onSelectMoneroWallet(moneroWallets[activeMoneroWalletIndex + 1].id)}
-            />
-          ) : (
-            <p className="hint">Loading Monero wallet...</p>
-          )}
-          <div className="wallet-action-grid primary-actions">
-            <button
-              type="button"
-              className="secondary"
-              onClick={() => setMoneroView('transaction')}
-            >
-              <ArrowUpRight size={18} />
-              Send XMR
-            </button>
-            <button type="button" className="secondary" onClick={() => setMoneroView('receive')}>
-              <ArrowDownLeft size={18} />
-              Receive
-            </button>
-          </div>
-          {networkSettings && moneroMaterial && sessionLockSecret ? (
-            <MoneroActivity
-              key={JSON.stringify([moneroMaterial.address, networkSettings.monero])}
-              address={moneroMaterial.address}
-              config={networkSettings.monero}
-              lockSecret={sessionLockSecret}
-              onStatusChange={setMoneroOutgoing}
-            />
-          ) : null}
-          <div className="wallet-action-grid">
-            <button
-              type="button"
-              className="secondary"
-              onClick={() => {
-                setMoneroSetupMode(null);
-                setMoneroView('add');
-              }}
-            >
-              <Plus size={18} />
-              Add Address
-            </button>
-          </div>
-        </section>
-      ) : null}
-
-      {isUnlocked &&
-      selectedWalletType === 'leakswap' &&
-      moneroView !== 'combine' &&
-      moneroView !== 'recover' ? (
-        <LeakSwapPanel
-          key={`${networkSettings?.algorand.network}-${networkSettings?.algorand.algod.server}`}
-          lockSecret={sessionLockSecret}
-          onRecover={() => setMoneroView('recover')}
-        />
-      ) : null}
-      {isUnlocked &&
-      selectedWalletType === 'monero' &&
-      moneroMaterial &&
-      networkSettings &&
-      moneroView === 'receive' ? (
-        <Receive
-          chain="monero"
-          address={moneroMaterial.address}
-          network={networkSettings.monero.network}
-        />
-      ) : null}
-
-      {!isLoading &&
-      isUnlocked &&
-      selectedWalletType === 'monero' &&
-      moneroView === 'transaction' ? (
-        <section className="card">
-          <h2 className="chain-title">
-            <img className="chain-logo" src={moneroLogo} alt="" />
-            Send XMR
-          </h2>
-          {networkSettings &&
-          moneroMaterial &&
-          sessionLockSecret &&
-          activeMoneroWalletId !== null ? (
-            <TransactionBuilder
-              key={moneroMaterial.address}
-              chain="monero"
-              sender={moneroMaterial.address}
-              config={networkSettings.monero}
-              walletId={activeMoneroWalletId}
-              lockSecret={sessionLockSecret}
-              defaultRestoreHeight={walletRestoreHeight(
-                moneroWallets[activeMoneroWalletIndex],
-                networkSettings.monero.network,
-              )}
-            />
-          ) : (
-            <p className="hint">Loading transaction builder...</p>
-          )}
-        </section>
-      ) : null}
-
-      {!isLoading && isUnlocked && selectedWalletType === 'monero' && moneroView === 'settings' ? (
-        <section className="card">
-          <h2 className="chain-title">
-            <img className="chain-logo" src={moneroLogo} alt="" />
-            Monero Network Settings
-          </h2>
-          {networkSettings ? (
-            <NetworkSettingsPanel
-              chain="monero"
-              settings={networkSettings}
-              onChange={updateNetworkSettings}
-            />
-          ) : (
-            <p className="hint">Loading network settings...</p>
-          )}
-          {moneroMaterial ? (
-            <MoneroRecovery key={moneroMaterial.address} material={moneroMaterial} />
-          ) : null}
-        </section>
-      ) : null}
-
-      {!isLoading && isUnlocked && selectedWalletType === 'leakswap' && moneroView === 'combine' ? (
-        <section className="card">
-          <h2 className="chain-title">
-            <img className="chain-logo" src={moneroLogo} alt="" />
-            Combine Addresses
-          </h2>
-          <form className="import-form flow-panel" onSubmit={onComputeCombinedFromPrivateAndPublic}>
-            <h3>Use your saved key</h3>
-            <label htmlFor="counterparty-private-view">Counterparty private view key</label>
-            <input
-              id="counterparty-private-view"
-              value={counterpartyPrivateViewKey}
-              onChange={(event) => setCounterpartyPrivateViewKey(event.target.value)}
-              required
-            />
-            <label htmlFor="counterparty-public-spend">Counterparty public spend key</label>
-            <input
-              id="counterparty-public-spend"
-              value={counterpartyPublicSpendKey}
-              onChange={(event) => setCounterpartyPublicSpendKey(event.target.value)}
-              required
-            />
-            <button type="submit" disabled={!moneroMaterial}>
-              Combine
-            </button>
-            {combinedAddressFromPriv ? (
-              <div className="receive-address">
-                <code>{combinedAddressFromPriv}</code>
-                <CopyValue value={combinedAddressFromPriv} label="combined address" />
+            {recoveredMaterial ? (
+              <div className="flow-panel">
+                <MoneroKeyList material={recoveredMaterial} />
+                <button type="button" onClick={onSaveRecoveredWallet} disabled={isSubmitting}>
+                  {isSubmitting ? 'Encrypting...' : 'Encrypt and Save Recovered Wallet'}
+                </button>
               </div>
             ) : null}
-          </form>
-          <form className="import-form flow-panel" onSubmit={onComputeCombinedFromPublic}>
-            <h3>Use two public key pairs</h3>
-            <label htmlFor="pub-spend-a">Public spend key A</label>
-            <input
-              id="pub-spend-a"
-              value={publicSpendKeyA}
-              onChange={(event) => setPublicSpendKeyA(event.target.value)}
-              required
-            />
-            <label htmlFor="pub-view-a">Public view key A</label>
-            <input
-              id="pub-view-a"
-              value={publicViewKeyA}
-              onChange={(event) => setPublicViewKeyA(event.target.value)}
-              required
-            />
-            <label htmlFor="pub-spend-b">Public spend key B</label>
-            <input
-              id="pub-spend-b"
-              value={publicSpendKeyB}
-              onChange={(event) => setPublicSpendKeyB(event.target.value)}
-              required
-            />
-            <label htmlFor="pub-view-b">Public view key B</label>
-            <input
-              id="pub-view-b"
-              value={publicViewKeyB}
-              onChange={(event) => setPublicViewKeyB(event.target.value)}
-              required
-            />
-            <button type="submit">Combine Public Keys</button>
-            {combinedAddressFromPublic ? (
-              <div className="receive-address">
-                <code>{combinedAddressFromPublic}</code>
-                <CopyValue value={combinedAddressFromPublic} label="combined address" />
-              </div>
-            ) : null}
-          </form>
-        </section>
-      ) : null}
+          </section>
+        ) : null}
 
-      {!isLoading && isUnlocked && selectedWalletType === 'leakswap' && moneroView === 'recover' ? (
-        <section className="card">
-          <h2 className="chain-title">
-            <img className="chain-logo" src={moneroLogo} alt="" />
-            Recover Combined Wallet
-          </h2>
-          <p className="hint">
-            Add the counterparty's leaked private spend key to your saved key to gain full spend and
-            view control of the combined address.
-          </p>
-          <form className="import-form" onSubmit={onRecoverCombinedWallet}>
-            <label htmlFor="recovery-combined-address">Combined address</label>
-            <select
-              id="recovery-combined-address"
-              value={recoveryAddress}
-              disabled={isLoadingRecovery || isSubmitting}
-              onChange={(event) => {
-                setRecoveryAddress(event.target.value);
-                setRecoveredMaterial(null);
-                setError(null);
-              }}
-            >
-              <option value="">{isLoadingRecovery ? 'Loading...' : 'Select saved address'}</option>
-              {recoveryContexts.map((context) => (
-                <option key={context.combinedAddress} value={context.combinedAddress}>
-                  {context.combinedAddress}
-                </option>
-              ))}
-            </select>
-            {!isLoadingRecovery && recoveryContexts.length === 0 ? (
-              <p className="error">No saved swap context for this wallet and network.</p>
-            ) : null}
-            <label htmlFor="counterparty-private-spend">Counterparty private spend key</label>
-            <input
-              id="counterparty-private-spend"
-              value={counterpartyPrivateSpendKey}
-              onChange={(event) => {
-                setCounterpartyPrivateSpendKey(event.target.value);
-                setRecoveredMaterial(null);
-                setError(null);
-              }}
-              placeholder="64 hexadecimal characters"
-              autoComplete="off"
-              disabled={isSubmitting}
-              required
-            />
-            <button type="submit" disabled={isLoadingRecovery || !recoveryAddress || isSubmitting}>
-              Recover Full Key Material
-            </button>
-          </form>
-          {recoveredMaterial ? (
-            <div className="flow-panel">
-              <MoneroKeyList material={recoveredMaterial} />
-              <button type="button" onClick={onSaveRecoveredWallet} disabled={isSubmitting}>
-                {isSubmitting ? 'Encrypting...' : 'Encrypt and Save Recovered Wallet'}
-              </button>
-            </div>
-          ) : null}
-        </section>
-      ) : null}
-
-      {error ? <p className="error">{error}</p> : null}
+        {error ? <p className="error">{error}</p> : null}
+      </div>
     </main>
   );
 }

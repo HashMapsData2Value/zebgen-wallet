@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
+import NodeConnectionAlert from './NodeConnectionAlert';
+import { nodeConnectionErrorMessage } from '../../lib/network/nodeConnectionErrors';
 import {
   probeMoneroDaemonViaBackground,
   scanMoneroBalanceViaBackground,
@@ -158,6 +160,7 @@ export default function MoneroBalance(props: MoneroBalanceProps) {
         if (!result.ok || result.height === undefined)
           throw new Error(result.error ?? 'Unable to check daemon height.');
         if (generation !== pollGeneration.current) return;
+        setError(null);
         if (lastHeight.current !== result.height) {
           const checkpoint = await loadBalanceCheckpoint(checkpointKey, props.lockSecret);
           if (generation !== pollGeneration.current) return;
@@ -438,9 +441,11 @@ export default function MoneroBalance(props: MoneroBalanceProps) {
         </p>
       ) : null}
       {error ? (
-        <p className="error" role="alert">
-          {error}
-        </p>
+        <NodeConnectionAlert
+          chain="Monero"
+          title="Monero balance unavailable"
+          message={`${nodeConnectionErrorMessage(error)}${balance !== null ? ' Showing last verified balances; updates could not be checked.' : ''}`}
+        />
       ) : null}
     </div>
   );

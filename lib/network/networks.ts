@@ -53,6 +53,8 @@ export const MONERO_NETWORK_IDS: MoneroNetworkId[] = ['mainnet', 'stagenet', 're
 export const NETWORK_COLORS: Record<string, string> = {
   mainnet: '#a78bfa',
   testnet: '#eab308',
+  signet: '#eab308',
+  testnet4: '#eab308',
   localnet: '#ffffff',
   stagenet: '#eab308',
   regtest: '#ffffff',

@@ -11,7 +11,10 @@ import ScanActivity from './ScanActivity';
 import { sanitizeBlockHeight } from '../../lib/monero/scanHeight';
 import MoneroChainHeight from './MoneroChainHeight';
 import MoneroConfirmation from './MoneroConfirmation';
-import type { TransactionStatus } from '../../lib/wallet/transactionStatus';
+import type {
+  TransactionStatus,
+  TransactionStatusRequest,
+} from '../../lib/wallet/transactionStatus';
 import { getAlgoBalance } from '../../lib/algorand/algodClient';
 import { getAlgoAssets, type AssetMetadata } from '../../lib/algorand/assets';
 import { RefreshCw } from 'lucide-react';
@@ -28,6 +31,8 @@ import CopyValue from './CopyValue';
 import AssetLogo from './AssetLogo';
 import { addressValidationError } from '../../lib/wallet/addressValidation';
 import { balanceCheckpointKey, loadBalanceCheckpoint } from '../../lib/wallet/moneroBalanceCache';
+import type { BitcoinNetworkId } from '../../lib/bitcoin/wallet/keyMaterial';
+import BitcoinFeeRateInput from './bitcoin/BitcoinFeeRateInput';
 
 function parseUnits(value: string, decimals: number, allowZero = false): bigint {
   const normalized = value.trim();
@@ -65,7 +70,24 @@ interface MoneroTransactionBuilderProps {
   defaultRestoreHeight?: number;
 }
 
-type TransactionBuilderProps = AlgorandTransactionBuilderProps | MoneroTransactionBuilderProps;
+interface BitcoinTransactionBuilderProps {
+  chain: 'bitcoin';
+  sender: string;
+  walletId: number;
+  network: BitcoinNetworkId;
+  lockSecret: string;
+}
+
+type TransactionBuilderProps =
+  | AlgorandTransactionBuilderProps
+  | MoneroTransactionBuilderProps
+  | BitcoinTransactionBuilderProps;
+
+const CHAIN_UNITS = {
+  algorand: { decimals: 6, symbol: 'ALGO' },
+  monero: { decimals: 12, symbol: 'XMR' },
+  bitcoin: { decimals: 8, symbol: 'BTC' },
+};
 
 function TransactionBuilder(props: TransactionBuilderProps) {
   const asset = props.chain === 'algorand' ? props.asset : undefined;
@@ -95,12 +117,16 @@ function TransactionBuilder(props: TransactionBuilderProps) {
     scannedHeight: number;
     targetHeight: number;
   }>();
+  const [feeRate, setFeeRate] = useState('');
+  const [feeRateRequired, setFeeRateRequired] = useState(false);
   const balanceGeneration = useRef(0);
   const balanceController = useRef<AbortController | null>(null);
   const balanceKey = JSON.stringify(
     props.chain === 'algorand'
       ? [props.chain, props.sender, props.network, props.endpoint, ...(asset ? [asset.id] : [])]
-      : [props.chain, props.sender, props.walletId, props.config, restoreHeight],
+      : props.chain === 'bitcoin'
+        ? [props.chain, props.sender, props.walletId, props.network]
+        : [props.chain, props.sender, props.walletId, props.config, restoreHeight],
   );
 
   useEffect(() => {
@@ -110,6 +136,7 @@ function TransactionBuilder(props: TransactionBuilderProps) {
     setBalance(null);
     setBalanceError(null);
     setBalanceBusy(false);
+    if (props.chain === 'bitcoin') return;
     if (props.chain === 'monero') {
       void loadBalanceCheckpoint(
         balanceCheckpointKey(
@@ -182,18 +209,18 @@ function TransactionBuilder(props: TransactionBuilderProps) {
   );
 
   useEffect(() => {
-    if (!transactionId) return;
+    if (!transactionId || props.chain === 'bitcoin') return;
+    const request: TransactionStatusRequest =
+      props.chain === 'algorand'
+        ? { chain: 'algorand', endpoint: props.endpoint, hash: transactionId }
+        : { chain: 'monero', config: props.config, hash: transactionId };
     let active = true;
     let busy = false;
     async function check() {
       if (busy) return;
       busy = true;
       try {
-        const response = await transactionStatusViaBackground(
-          props.chain === 'algorand'
-            ? { chain: 'algorand', endpoint: props.endpoint, hash: transactionId }
-            : { chain: 'monero', config: props.config, hash: transactionId },
-        );
+        const response = await transactionStatusViaBackground(request);
         if (!response.ok) throw new Error(response.error);
         if (active) {
           setReceiptStatus(response.status);
@@ -214,13 +241,19 @@ function TransactionBuilder(props: TransactionBuilderProps) {
     };
   }, [transactionId, receiptRefresh]);
 
-  const decimals = asset?.decimals ?? (props.chain === 'algorand' ? 6 : 12);
-  const symbol = asset?.symbol ?? (props.chain === 'algorand' ? 'ALGO' : 'XMR');
-  const feeDecimals = props.chain === 'algorand' ? 6 : 12;
-  const feeSymbol = props.chain === 'algorand' ? 'ALGO' : 'XMR';
+  const decimals = asset?.decimals ?? CHAIN_UNITS[props.chain].decimals;
+  const symbol = asset?.symbol ?? CHAIN_UNITS[props.chain].symbol;
+  const feeDecimals = CHAIN_UNITS[props.chain].decimals;
+  const feeSymbol = CHAIN_UNITS[props.chain].symbol;
   const allowZero = props.chain === 'algorand' && (!asset || isOptIn);
   const sender = props.sender;
-  const network = props.chain === 'algorand' ? props.network : props.config.network;
+  const network = props.chain === 'monero' ? props.config.network : props.network;
+  const nodeHosts = () =>
+    props.chain === 'algorand'
+      ? [props.endpoint.server]
+      : props.chain === 'monero'
+        ? [props.config.daemon.uri]
+        : [];
   const isSweep = props.chain === 'monero' && sendAll;
   const recipientError = addressValidationError(props.chain, recipient, network);
   const recipientStatus = recipient.trim() ? (recipientError ? 'invalid' : 'valid') : undefined;
@@ -317,9 +350,7 @@ function TransactionBuilder(props: TransactionBuilderProps) {
     try {
       if (recipientError) throw new Error(recipientError);
       if (amountError) throw new Error(amountError);
-      await ensureHostPermissions([
-        props.chain === 'algorand' ? props.endpoint.server : props.config.daemon.uri,
-      ]);
+      await ensureHostPermissions(nodeHosts());
       if (!isSweep) {
         parseUnits(amount, decimals, allowZero);
       }
@@ -349,15 +380,24 @@ function TransactionBuilder(props: TransactionBuilderProps) {
               note,
               ...(asset ? { asset: { id: asset.id, optIn: isOptIn } } : {}),
             }
-          : {
-              ...common,
-              chain: 'monero',
-              walletId: props.walletId,
-              config: props.config,
-              restoreHeight: Number(restoreHeight),
-              sweep: sendAll,
-            },
+          : props.chain === 'bitcoin'
+            ? {
+                ...common,
+                chain: 'bitcoin',
+                walletId: props.walletId,
+                network: props.network,
+                feeRate: feeRateRequired ? feeRate.trim() : 'auto',
+              }
+            : {
+                ...common,
+                chain: 'monero',
+                walletId: props.walletId,
+                config: props.config,
+                restoreHeight: Number(restoreHeight),
+                sweep: sendAll,
+              },
       );
+      if (!response.ok && response.feeRateRequired) setFeeRateRequired(true);
       if (!response.ok) throw new Error(response.error);
       if (
         asset &&
@@ -380,9 +420,7 @@ function TransactionBuilder(props: TransactionBuilderProps) {
     setTransactionId('');
     setIsSubmitting(true);
     try {
-      await ensureHostPermissions([
-        props.chain === 'algorand' ? props.endpoint.server : props.config.daemon.uri,
-      ]);
+      await ensureHostPermissions(nodeHosts());
       if (!prepared) throw new Error('Prepare the transaction again.');
       const secret = approvalSecret;
       setApprovalSecret('');
@@ -476,7 +514,9 @@ function TransactionBuilder(props: TransactionBuilderProps) {
                     {recipientError ??
                       (props.chain === 'monero'
                         ? 'Valid address for the selected Monero network.'
-                        : 'Valid Algorand address checksum. Confirm the recipient uses the selected network.')}
+                        : props.chain === 'bitcoin'
+                          ? 'Valid address for the selected Bitcoin network.'
+                          : 'Valid Algorand address checksum. Confirm the recipient uses the selected network.')}
                   </p>
                 ) : null}
                 <label htmlFor={`${props.chain}-tx-amount`}>Amount ({symbol})</label>
@@ -562,6 +602,10 @@ function TransactionBuilder(props: TransactionBuilderProps) {
                     maxLength={1024}
                   />
                 </>
+              ) : null
+            ) : props.chain === 'bitcoin' ? (
+              feeRateRequired ? (
+                <BitcoinFeeRateInput value={feeRate} onChange={setFeeRate} />
               ) : null
             ) : (
               <>

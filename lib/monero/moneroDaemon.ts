@@ -10,7 +10,7 @@ import moneroWasmUrl from 'zebgen-monero-wasm/zebgen_monero_wasm_bg.wasm?url&no-
 import * as moneroWasm from 'zebgen-monero-wasm';
 
 import { networkLabel, type MoneroNetworkConfig } from '../network/networks';
-import { unlockMoneroWallet } from '../wallet/moneroVault';
+import { unlockMoneroWallet } from './wallet/moneroVault';
 import {
   balanceCheckpointKey,
   coverageCheckpointKey,

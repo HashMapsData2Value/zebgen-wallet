@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import NodeConnectionAlert from './NodeConnectionAlert';
+import { nodeConnectionErrorMessage } from '../../lib/network/nodeConnectionErrors';
 
 import { probeAlgod, probeIndexer } from '../../lib/algorand/algodClient';
 import { ensureHostPermissions } from '../../lib/network/hostPermissions';
@@ -187,7 +189,12 @@ function NetworkSettingsPanel({ chain, settings, onChange }: NetworkSettingsPane
           {algodProbe.status === 'testing' ? 'Testing...' : 'Test Algod'}
         </button>
         {algodProbe.status === 'ok' ? <p className="probe-ok">{algodProbe.message}</p> : null}
-        {algodProbe.status === 'error' ? <p className="probe-error">{algodProbe.message}</p> : null}
+        {algodProbe.status === 'error' ? (
+          <NodeConnectionAlert
+            chain="Algorand"
+            message={nodeConnectionErrorMessage(algodProbe.message)}
+          />
+        ) : null}
 
         <p className="net-subheading">Indexer</p>
         <label className="net-label">Server</label>
@@ -233,7 +240,10 @@ function NetworkSettingsPanel({ chain, settings, onChange }: NetworkSettingsPane
         </button>
         {indexerProbe.status === 'ok' ? <p className="probe-ok">{indexerProbe.message}</p> : null}
         {indexerProbe.status === 'error' ? (
-          <p className="probe-error">{indexerProbe.message}</p>
+          <NodeConnectionAlert
+            chain="Algorand indexer"
+            message={nodeConnectionErrorMessage(indexerProbe.message)}
+          />
         ) : null}
       </section>
     );
@@ -306,7 +316,12 @@ function NetworkSettingsPanel({ chain, settings, onChange }: NetworkSettingsPane
         {daemonProbe.status === 'testing' ? 'Testing...' : 'Test Daemon'}
       </button>
       {daemonProbe.status === 'ok' ? <p className="probe-ok">{daemonProbe.message}</p> : null}
-      {daemonProbe.status === 'error' ? <p className="probe-error">{daemonProbe.message}</p> : null}
+      {daemonProbe.status === 'error' ? (
+        <NodeConnectionAlert
+          chain="Monero"
+          message={nodeConnectionErrorMessage(daemonProbe.message)}
+        />
+      ) : null}
     </section>
   );
 }

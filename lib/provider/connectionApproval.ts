@@ -31,6 +31,20 @@ export function sameConnectionAccounts(
   );
 }
 
+function connectionAccountsAvailable(
+  approved: ConnectionAccounts,
+  active: ConnectionAccounts,
+): boolean {
+  return (
+    approved.algoAddress === active.algoAddress &&
+    ((approved.moneroAddress === null && approved.moneroWalletId === null) ||
+      (approved.moneroAddress !== null &&
+        approved.moneroWalletId !== null &&
+        approved.moneroAddress === active.moneroAddress &&
+        approved.moneroWalletId === active.moneroWalletId))
+  );
+}
+
 export function publicConnectionAccounts(accounts: ConnectionAccounts) {
   return { algoAddress: accounts.algoAddress, moneroAddress: accounts.moneroAddress };
 }
@@ -44,7 +58,7 @@ export async function approveConnection(
   origin: string,
   accounts: ConnectionAccounts,
 ): Promise<void> {
-  if (!origin || !sameConnectionAccounts(accounts, await activeConnectionAccounts())) {
+  if (!origin || !connectionAccountsAvailable(accounts, await activeConnectionAccounts())) {
     throw new Error('Active accounts changed. Connect again and review the addresses.');
   }
   const stored = await browser.storage.local.get(STORAGE_KEY);
@@ -69,11 +83,12 @@ export async function assertConnectionAccounts(
     );
   }
   const active = await activeConnectionAccounts();
-  if (!sameConnectionAccounts(approved, active)) {
+  if (!connectionAccountsAvailable(approved, active)) {
     const changed = [
       approved.algoAddress !== active.algoAddress ? 'Algorand account' : null,
-      approved.moneroAddress !== active.moneroAddress ||
-      approved.moneroWalletId !== active.moneroWalletId
+      approved.moneroAddress !== null &&
+      (approved.moneroAddress !== active.moneroAddress ||
+        approved.moneroWalletId !== active.moneroWalletId)
         ? 'Monero wallet'
         : null,
     ]

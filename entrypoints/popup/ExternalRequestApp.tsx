@@ -6,6 +6,37 @@ import {
   verifyAgreementApplication,
 } from '../../lib/wallet/swapRecordVault';
 import algosdk from 'algosdk';
+import BitcoinHandshakeReview from './bitcoin/BitcoinHandshakeReview';
+import BitcoinDeploymentReview from './bitcoin/BitcoinDeploymentReview';
+import BitcoinFundingReview from './bitcoin/BitcoinFundingReview';
+import BitcoinLifecycleReview, {
+  BITCOIN_ACTION_LABELS,
+  bitcoinActionLabel,
+} from './bitcoin/BitcoinLifecycleReview';
+import {
+  prepareBitcoinLifecycle,
+  reviewBitcoinLifecycle,
+  executeBitcoinLifecycle,
+  type BitcoinLifecycleParams,
+  type PreparedBitcoinLifecycle,
+  type ReviewedBitcoinLifecycle,
+} from '../../lib/bitcoin/wallet/swapLifecycle';
+import { isBitcoinFeeRateRequired } from '../../lib/bitcoin/transactions';
+import BitcoinFeeRateInput from './bitcoin/BitcoinFeeRateInput';
+import {
+  prepareBitcoinSwapFunding,
+  fundBitcoinSwap,
+  type PreparedBitcoinFunding,
+  type BitcoinFundingParams,
+} from '../../lib/bitcoin/wallet/fundSwap';
+import {
+  prepareBitcoinSwapDeployment,
+  deployBitcoinSwap,
+  type PreparedBitcoinDeployment,
+  type BitcoinDeploymentParams,
+} from '../../lib/bitcoin/wallet/deploySwap';
+import { isBitcoinRequestType, type BitcoinInviteTerms } from '../../lib/bitcoin/provider/requests';
+import { listSavedBitcoinSwaps } from '../../lib/bitcoin/wallet/swapInventory';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { browser } from 'wxt/browser';
@@ -43,6 +74,9 @@ import {
   createSwapInvite,
   acceptSwapInvite,
   confirmSwapAcceptance,
+  createBitcoinSwapInvite,
+  acceptBitcoinSwapInvite,
+  confirmBitcoinSwapAcceptance,
   loadAcceptedSwap,
   resolveSwapWalletId,
   type SwapInviteTerms,
@@ -103,7 +137,17 @@ function ExternalRequestApp({ requestId }: ExternalRequestAppProps) {
   const [originApproved, setOriginApproved] = useState(false);
   const [stage, setStage] = useState<Stage>('loading');
   const [secret, setSecret] = useState('');
+  const [bitcoinDeployment, setBitcoinDeployment] = useState<PreparedBitcoinDeployment | null>(
+    null,
+  );
   const [error, setError] = useState<string | null>(null);
+  const [bitcoinFunding, setBitcoinFunding] = useState<PreparedBitcoinFunding | null>(null);
+  const [bitcoinLifecycle, setBitcoinLifecycle] = useState<PreparedBitcoinLifecycle | null>(null);
+  const [bitcoinLifecycleReview, setBitcoinLifecycleReview] =
+    useState<ReviewedBitcoinLifecycle | null>(null);
+  const [bitcoinRevealingApproved, setBitcoinRevealingApproved] = useState(false);
+  const [bitcoinFeeRate, setBitcoinFeeRate] = useState('');
+  const [bitcoinFeeRateRequired, setBitcoinFeeRateRequired] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
   const [approvalPhase, setApprovalPhase] = useState<ApprovalPhase>('unlocking');
   const scanController = useRef<AbortController | null>(null);
@@ -170,7 +214,12 @@ function ExternalRequestApp({ requestId }: ExternalRequestAppProps) {
             connectionChoices(),
           ]);
           if (!isMounted) return;
-          setConnectAccounts(accounts);
+          const chains = (response.request.params as { chains?: string[] } | undefined)?.chains;
+          setConnectAccounts(
+            chains?.includes('monero')
+              ? accounts
+              : { ...accounts, moneroAddress: null, moneroWalletId: null },
+          );
           setChoices(available);
         } catch (failure) {
           if (!isMounted) return;
@@ -226,6 +275,80 @@ function ExternalRequestApp({ requestId }: ExternalRequestAppProps) {
           'No Monero funding wallet is connected. Create or import a Monero wallet in Zebgen, select it, then reconnect before accepting this invitation.',
         );
       await unlockWallet(secret);
+      if (pending.type === 'manageBitcoinSwap') {
+        if (!bitcoinLifecycle) {
+          setBitcoinLifecycle(
+            await prepareBitcoinLifecycle(
+              pending.params as BitcoinLifecycleParams,
+              secret,
+              pending.origin,
+            ),
+          );
+          setIsBusy(false);
+          return;
+        }
+        if (!bitcoinLifecycleReview) {
+          setBitcoinLifecycleReview(
+            await reviewBitcoinLifecycle(
+              bitcoinLifecycle,
+              secret,
+              pending.origin,
+              bitcoinFeeRateRequired ? bitcoinFeeRate.trim() : undefined,
+            ),
+          );
+          setIsBusy(false);
+          return;
+        }
+        if (
+          ['claim', 'refund'].includes(bitcoinLifecycle.params.action) &&
+          !bitcoinRevealingApproved
+        )
+          throw new Error(
+            'Explicitly approve revealing the dedicated Bitcoin swap share before settlement.',
+          );
+        const result = await executeBitcoinLifecycle(
+          bitcoinLifecycleReview,
+          secret,
+          pending.origin,
+        );
+        await assertConnectionAccounts(pending.origin, pending.params, accounts ?? undefined);
+        await respond(true, result);
+        return;
+      }
+      if (pending.type === 'fundBitcoinSwap') {
+        if (!bitcoinFunding) {
+          setBitcoinFunding(
+            await prepareBitcoinSwapFunding(
+              pending.params as BitcoinFundingParams,
+              secret,
+              pending.origin,
+            ),
+          );
+          setIsBusy(false);
+          return;
+        }
+        const result = await fundBitcoinSwap(bitcoinFunding, secret, pending.origin);
+        await assertConnectionAccounts(pending.origin, pending.params, accounts ?? undefined);
+        await respond(true, result);
+        return;
+      }
+      if (pending.type === 'deployBitcoinSwap') {
+        if (!bitcoinDeployment) {
+          setBitcoinDeployment(
+            await prepareBitcoinSwapDeployment(
+              pending.params as BitcoinDeploymentParams,
+              secret,
+              pending.origin,
+            ),
+          );
+          setIsBusy(false);
+          return;
+        }
+        const result = await deployBitcoinSwap(bitcoinDeployment, secret, pending.origin);
+        await assertConnectionAccounts(pending.origin, pending.params, accounts ?? undefined);
+        await respond(true, result);
+        return;
+      }
       if (pending.type === 'depositLeakSwapMonero') {
         if (!accounts) throw new Error('Connect the active accounts before depositing.');
         const target = await resolveLeakSwapDeposit(
@@ -257,6 +380,7 @@ function ExternalRequestApp({ requestId }: ExternalRequestAppProps) {
         await assertConnectionAccounts(pending.origin, pending.params, accounts ?? undefined);
       await respond(true, result);
     } catch (err) {
+      if (isBitcoinFeeRateRequired(err)) setBitcoinFeeRateRequired(true);
       setError(err instanceof Error ? err.message : 'Unable to complete request.');
       setIsBusy(false);
     }
@@ -292,7 +416,11 @@ function ExternalRequestApp({ requestId }: ExternalRequestAppProps) {
         <h1>Zebgen Wallet</h1>
       </div>
       <section className="card">
-        <h2>{describeRequest(pending)}</h2>
+        <h2>
+          {pending.type === 'manageBitcoinSwap' && bitcoinLifecycle
+            ? bitcoinActionLabel(bitcoinLifecycle.params.action, bitcoinLifecycle)
+            : describeRequest(pending)}
+        </h2>
         <p className="hint">
           Requested by <strong>{pending.origin}</strong>
           {originApproved ? ' (previously approved)' : ''}
@@ -350,6 +478,35 @@ function ExternalRequestApp({ requestId }: ExternalRequestAppProps) {
 
         {pending.type === 'saveLeakSwap' ? (
           <p>Application {(pending.params as ZebgenSaveLeakSwapParams).appId}</p>
+        ) : null}
+        {pending.type === 'deployBitcoinSwap' ? (
+          <BitcoinDeploymentReview
+            params={pending.params as BitcoinDeploymentParams}
+            prepared={bitcoinDeployment}
+          />
+        ) : null}
+        {pending.type === 'fundBitcoinSwap' ? (
+          <BitcoinFundingReview
+            params={pending.params as BitcoinFundingParams}
+            prepared={bitcoinFunding}
+          />
+        ) : null}
+        {pending.type === 'manageBitcoinSwap' ? (
+          <BitcoinLifecycleReview
+            params={pending.params as BitcoinLifecycleParams}
+            prepared={bitcoinLifecycle}
+            reviewed={bitcoinLifecycleReview}
+            revealingApproved={bitcoinRevealingApproved}
+            onRevealingApproval={setBitcoinRevealingApproved}
+            disabled={isBusy}
+          />
+        ) : null}
+        {isBitcoinRequestType(pending.type) &&
+        pending.type !== 'listBitcoinSwaps' &&
+        pending.type !== 'deployBitcoinSwap' &&
+        pending.type !== 'manageBitcoinSwap' &&
+        pending.type !== 'fundBitcoinSwap' ? (
+          <BitcoinHandshakeReview type={pending.type} params={pending.params} />
         ) : null}
         {pending.type === 'depositLeakSwapMonero' && stage !== 'deposit' ? (
           <p>Application {(pending.params as ZebgenDepositLeakSwapMoneroParams).appId}</p>
@@ -471,6 +628,13 @@ function ExternalRequestApp({ requestId }: ExternalRequestAppProps) {
             })()}
           </div>
         ) : null}
+        {pending.type === 'listBitcoinSwaps' ? (
+          <p className="privacy-notice">
+            Share saved Bitcoin swap addresses, signed terms and recovery status for this site and
+            connected Algorand account. Private shares stay in Zebgen. No node queries, signatures
+            or transfers.
+          </p>
+        ) : null}
         {pending.type === 'listLeakSwaps' ? (
           <p className="privacy-notice">
             Shares saved swap identities and private view keys with this page. Private spend keys
@@ -519,6 +683,10 @@ function ExternalRequestApp({ requestId }: ExternalRequestAppProps) {
 
         {stage === 'consent' ? (
           <ConnectDisclosure
+            chains={
+              (pending.params as { chains?: ('algorand' | 'monero' | 'bitcoin')[] } | undefined)
+                ?.chains
+            }
             accounts={connectAccounts}
             choices={choices}
             disabled={isBusy}
@@ -551,11 +719,25 @@ function ExternalRequestApp({ requestId }: ExternalRequestAppProps) {
               id="external-secret"
               type="password"
               value={secret}
-              onChange={(event) => setSecret(event.target.value)}
+              onChange={(event) => {
+                setSecret(event.target.value);
+                setBitcoinDeployment(null);
+                setBitcoinFunding(null);
+                setBitcoinLifecycle(null);
+                setBitcoinLifecycleReview(null);
+                setBitcoinRevealingApproved(false);
+              }}
               placeholder="Enter your password or PIN"
               autoFocus
               required
             />
+            {bitcoinFeeRateRequired && !bitcoinLifecycleReview ? (
+              <BitcoinFeeRateInput
+                value={bitcoinFeeRate}
+                onChange={setBitcoinFeeRate}
+                disabled={isBusy}
+              />
+            ) : null}
             <div className="seed-reveal-actions">
               <button
                 type="button"
@@ -584,7 +766,25 @@ function ExternalRequestApp({ requestId }: ExternalRequestAppProps) {
                     : 'Approving...'
                   : pending.type === 'depositLeakSwapMonero'
                     ? 'Unlock and review deposit'
-                    : 'Unlock and Approve'}
+                    : pending.type === 'manageBitcoinSwap'
+                      ? !bitcoinLifecycle
+                        ? 'Unlock and review Bitcoin operation'
+                        : !bitcoinLifecycleReview
+                          ? ['refund', 'punish', 'inspect'].includes(bitcoinLifecycle.params.action)
+                            ? 'Review settlement'
+                            : 'Allow node queries and review'
+                          : ['claim', 'refund'].includes(bitcoinLifecycle.params.action)
+                            ? 'Approve revealing settlement'
+                            : `Approve: ${bitcoinActionLabel(bitcoinLifecycle.params.action, bitcoinLifecycle)}`
+                      : pending.type === 'deployBitcoinSwap'
+                        ? bitcoinDeployment
+                          ? 'Approve deployment'
+                          : 'Unlock and review deployment'
+                        : pending.type === 'fundBitcoinSwap'
+                          ? bitcoinFunding
+                            ? 'Approve escrow funding'
+                            : 'Unlock and review escrow funding'
+                          : 'Unlock and Approve'}
               </button>
             </div>
           </form>
@@ -620,6 +820,20 @@ async function computeResult(
   assertAgreementBound(pending.type, pending.params);
   await assertConnectionAccounts(pending.origin, pending.params);
   const networkSettings = await getNetworkSettings();
+  if (pending.type === 'createBitcoinSwapInvite')
+    return createBitcoinSwapInvite(pending.params as BitcoinInviteTerms, secret, pending.origin);
+  if (pending.type === 'acceptBitcoinSwapInvite')
+    return acceptBitcoinSwapInvite(
+      (pending.params as { capsule: string }).capsule,
+      secret,
+      pending.origin,
+    );
+  if (pending.type === 'confirmBitcoinSwapAcceptance')
+    return confirmBitcoinSwapAcceptance(
+      (pending.params as { capsule: string }).capsule,
+      secret,
+      pending.origin,
+    );
   if (pending.type === 'settleLeakSwap')
     return settleLeakSwap(
       pending.params as SettleLeakSwapParams,
@@ -781,6 +995,14 @@ async function computeResult(
   if (pending.type === 'saveLeakSwap')
     return saveVerifiedLeakSwap(pending.params as ZebgenSaveLeakSwapParams, secret, pending.origin);
   if (pending.type === 'listLeakSwaps') return listVerifiedLeakSwaps(secret, pending.origin);
+  if (pending.type === 'listBitcoinSwaps') {
+    const { algoAddress } = await deriveActiveSeedAlgoAddressAtIndex(secret, 0);
+    const swaps = (await listSavedBitcoinSwaps(secret)).filter(
+      (swap) => swap.origin === pending.origin && swap.algoAddress === algoAddress,
+    );
+    await assertConnectionAccounts(pending.origin, pending.params);
+    return { swaps };
+  }
 
   if (pending.type === 'computeMoneroLeakySignature') {
     const params = pending.params as {
@@ -902,10 +1124,24 @@ function describeRequest(pending: PendingZebgenRequest): string {
         : 'Refund LeakSwap ALGO';
     case 'listLeakSwaps':
       return 'Share Saved LeakSwaps';
+    case 'listBitcoinSwaps':
+      return 'Share Saved Bitcoin Swaps';
     case 'recoverLeakSwapMonero':
       return 'Claim XMR: Recover Saved Swap Wallet';
     case 'createSwapInvite':
       return 'Authenticate LeakSwap Offer';
+    case 'createBitcoinSwapInvite':
+      return 'Authenticate Bitcoin Swap Offer';
+    case 'deployBitcoinSwap':
+      return 'Deploy Bitcoin Swap';
+    case 'fundBitcoinSwap':
+      return 'Fund Bitcoin Swap ALGO Escrow';
+    case 'manageBitcoinSwap':
+      return BITCOIN_ACTION_LABELS[(pending.params as BitcoinLifecycleParams).action];
+    case 'acceptBitcoinSwapInvite':
+      return 'Authenticate Bitcoin Swap Acceptance';
+    case 'confirmBitcoinSwapAcceptance':
+      return 'Verify Bitcoin Swap Acceptance';
     case 'acceptSwapInvite':
       return 'Authenticate LeakSwap Acceptance';
     case 'confirmSwapAcceptance':

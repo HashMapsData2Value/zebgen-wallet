@@ -2,11 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 
 import { networkColor, networkLabel } from '../../lib/network/networks';
 
-interface NetworkBadgeProps {
-  network: string;
-  options: readonly string[];
-  onSelect: (network: string) => void;
-}
+type NetworkBadgeProps = { network: string } & (
+  | { options: readonly string[]; onSelect: (network: string) => void }
+  | { options?: never; onSelect?: never }
+);
 
 function NetworkBadge({ network, options, onSelect }: NetworkBadgeProps) {
   const [open, setOpen] = useState(false);
@@ -23,6 +22,19 @@ function NetworkBadge({ network, options, onSelect }: NetworkBadgeProps) {
   }, []);
 
   const color = networkColor(network);
+
+  if (!options || !onSelect) {
+    return (
+      <span
+        className="net-badge"
+        aria-label={`Network: ${networkLabel(network)}`}
+        style={{ color, borderColor: color, boxShadow: `0 0 10px ${color}55` }}
+      >
+        <span className="net-badge-dot" style={{ background: color }} />
+        {networkLabel(network)}
+      </span>
+    );
+  }
 
   return (
     <div className="net-badge-wrap" ref={containerRef}>

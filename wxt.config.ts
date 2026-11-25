@@ -2,7 +2,7 @@ import { defineConfig } from 'wxt';
 import { nodePolyfills } from 'vite-plugin-node-polyfills';
 import { resolve } from 'node:path';
 import packageJson from './package.json';
-import { createLocalnetAsaPlugin, readLocalnetAsaFixture } from './scripts/localnetAsaFixture.mjs';
+import { createLocalnetAsaPlugin, readLocalnetAsaFixture } from './tests/localnetAsaFixture.mjs';
 
 // See https://wxt.dev/api/config.html
 export default defineConfig({
@@ -20,7 +20,9 @@ export default defineConfig({
     // MV2 (WXT's Firefox default) has no optional_host_permissions; origins go in optional_permissions.
     ...(manifestVersion === 2
       ? { optional_permissions: ['http://*/*', 'https://*/*'] }
-      : { optional_host_permissions: ['http://*/*', 'https://*/*'] }),
+      : {
+          optional_host_permissions: ['http://*/*', 'https://*/*'],
+        }),
     // zebgen-monero-wasm instantiates WebAssembly, which MV3 blocks unless the
     // extension pages/service worker CSP allows 'wasm-unsafe-eval'.
     content_security_policy: {

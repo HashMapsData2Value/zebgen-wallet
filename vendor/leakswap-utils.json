@@ -1,8 +1,8 @@
 {
   "repository": "https://github.com/HashMapsData2Value/leakswap-protocol.git",
-  "commit": "639d59ceb4e1aea3828b7565e37bc8e644539409",
-  "tree": "053a43262fe0384692092ba1009aaedeee5b81dc",
+  "commit": "9065582674c3afd795a9d2f283b867882b286661",
+  "tree": "07ea7b22a0a73d3e58d3634fdd04a756cf591f48",
   "version": "2.0.0",
-  "archive": "leakswap-utils-639d59ceb4e1aea3828b7565e37bc8e644539409.tgz",
-  "integrity": "sha512-4GGAWwd9g5TzHFj09+1wKWc6nlgWB55m8PLfQn4V/QKjU+ToW+CGtDTkB/wfvFT78EqSSS+brXD33gPFyP8uaQ=="
+  "archive": "leakswap-utils-9065582674c3afd795a9d2f283b867882b286661.tgz",
+  "integrity": "sha512-/hfjwtHcnRlsRlF6IODR9KI4G0lkKe+7tNL9v22h6cjixjXYpU10uLNXBVPVTFJ2kFAKzk1waww7VgNUApC0MQ=="
 }

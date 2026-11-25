@@ -1,5 +1,5 @@
 // A deliberately tiny TEAL v10 assembler: only the opcodes the fee-sponsor program uses, and anything else is rejected.
-// Encodings and field ids were read from algod's own compiler and are re-checked against it in scripts/tealAssembler.test.mjs.
+// Encodings and field ids were read from algod's own compiler and are re-checked against it in tests/tealAssembler.test.mjs.
 
 const SIMPLE: Record<string, number> = {
   '+': 0x08,

@@ -3,9 +3,11 @@ import algosdk from 'algosdk';
 import type { AlgodEndpoint, IndexerEndpoint } from '../network/networks';
 import type { AlgorandNetworkId } from '../network/networks';
 import { verifyAlgorandGenesis } from '../network/chainIdentity';
+import { nodeConnectionErrorMessage } from '../network/nodeConnectionErrors';
 
 function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+  console.error('Algorand node request failed', err);
+  return nodeConnectionErrorMessage(err);
 }
 
 export function createAlgodClient(endpoint: AlgodEndpoint): algosdk.Algodv2 {
@@ -38,9 +40,10 @@ export async function probeAlgod(
 ): Promise<AlgodProbeResult> {
   try {
     const client = createAlgodClient(endpoint);
-    const params = await client.getTransactionParams().do();
+    const options = { signal: AbortSignal.timeout(15_000) };
+    const params = await client.getTransactionParams().do(undefined, options);
     if (network) verifyAlgorandGenesis(network, params.genesisID ?? '', endpoint.server);
-    const status = await client.status().do();
+    const status = await client.status().do(undefined, options);
     return { ok: true, lastRound: Number(status.lastRound), network, genesisId: params.genesisID };
   } catch (err) {
     return { ok: false, error: errorMessage(err) };
@@ -56,7 +59,9 @@ export interface IndexerProbeResult {
 
 export async function probeIndexer(endpoint: IndexerEndpoint): Promise<IndexerProbeResult> {
   try {
-    const health = await createIndexerClient(endpoint).makeHealthCheck().do();
+    const health = await createIndexerClient(endpoint)
+      .makeHealthCheck()
+      .do(undefined, { signal: AbortSignal.timeout(15_000) });
     return { ok: true, round: Number(health.round), version: health.version };
   } catch (err) {
     return { ok: false, error: errorMessage(err) };
@@ -76,11 +81,16 @@ export async function getAlgoBalance(
   network?: AlgorandNetworkId,
 ): Promise<BalanceResult> {
   try {
+    const options = { signal: AbortSignal.timeout(15_000) };
     if (network) {
-      const params = await createAlgodClient(endpoint).getTransactionParams().do();
+      const params = await createAlgodClient(endpoint)
+        .getTransactionParams()
+        .do(undefined, options);
       verifyAlgorandGenesis(network, params.genesisID ?? '', endpoint.server);
     }
-    const info = await createAlgodClient(endpoint).accountInformation(address).do();
+    const info = await createAlgodClient(endpoint)
+      .accountInformation(address)
+      .do(undefined, options);
     const available = info.amount > info.minBalance ? info.amount - info.minBalance : 0n;
     return { ok: true, algos: Number(info.amount) / 1e6, spendableAtomic: available.toString() };
   } catch (err) {

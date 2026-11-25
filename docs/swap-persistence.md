@@ -334,10 +334,10 @@ and e2e. Revealing signatures cannot be exported through the provider. Legacy
 accepted agreements that reference ordinary Monero wallets are refused rather
 than disclosing those wallets' spend keys.
 
-Tests in `scripts/settleLeakSwap.test.mjs` cover local rejection before signature
+Tests in `tests/settleLeakSwap.test.mjs` cover local rejection before signature
 generation, simulation rejection/errors, cancellation, storage failure, receipt
 allowlisting and uncertain submission. The opt-in command
-`node --experimental-transform-types --no-warnings scripts/settleLeakSwap.localnet.mjs`
+`node --experimental-transform-types --no-warnings tests/settleLeakSwap.localnet.mjs`
 uses disposable LocalNet accounts/apps to exercise real simulation, signing,
 confirmation, deletion and escrow/sponsor closeout for both claim and refund.
 It does not exercise browser approval or real Monero funding.
@@ -420,9 +420,9 @@ Other wallets remain supported through the displayed address and copy control.
 
 ## Checks
 
-- `node --experimental-transform-types --no-warnings --test scripts/swapRecords.test.mjs scripts/fundingProvider.test.mjs`
-- `node --experimental-transform-types --no-warnings --test scripts/swapHandshake.test.mjs`
-- `node --experimental-transform-types --no-warnings --test scripts/swapAgreement.test.mjs`
+- `node --experimental-transform-types --no-warnings --test tests/swapRecords.test.mjs tests/fundingProvider.test.mjs`
+- `node --experimental-transform-types --no-warnings --test tests/swapHandshake.test.mjs`
+- `node --experimental-transform-types --no-warnings --test tests/swapAgreement.test.mjs`
 - Private browser `npm run test:handshake`: invite/acceptance, zero-ALGO
   authentication, accepted deployment and exact funding, real XMR deposit and
   sponsored claim. Rejects altered deadlines/bytecode/amount/sponsor, omitted

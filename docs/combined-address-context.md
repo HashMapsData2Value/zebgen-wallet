@@ -35,6 +35,6 @@ Combined spending recovery still requires the separate appropriate key material.
 Run focused checks with:
 
 ```sh
-node --experimental-strip-types --no-warnings --test scripts/combinedAddressContext.test.mjs scripts/fundingProvider.test.mjs
+node --experimental-strip-types --no-warnings --test tests/combinedAddressContext.test.mjs tests/fundingProvider.test.mjs
 npm run compile
 ```

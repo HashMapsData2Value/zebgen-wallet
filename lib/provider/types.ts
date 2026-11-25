@@ -3,7 +3,10 @@
 //   page <---postMessage---> content script <---runtime messaging---> background
 // Keep every payload JSON-serializable (no class instances, bigint, etc.).
 
+import type { BitcoinRequestType } from '../bitcoin/provider/requests';
+
 export type ZebgenRequestType =
+  | BitcoinRequestType
   | 'connect'
   | 'getAlgorandAddress'
   | 'getMoneroShareInfo'
@@ -23,6 +26,11 @@ export type ZebgenRequestType =
 export interface ZebgenConnectResult {
   algoAddress: string | null;
   moneroAddress: string | null;
+  bitcoinWalletNetwork?: 'mainnet' | 'signet' | 'testnet4' | 'regtest' | null;
+}
+
+export interface ZebgenConnectParams {
+  chains?: ('algorand' | 'monero' | 'bitcoin')[];
 }
 
 export interface ZebgenSaveLeakSwapParams {

@@ -12,6 +12,8 @@ import {
 } from '../lib/provider/connectionApproval';
 import { activateConnectionSelection } from '../lib/provider/connectionSelection';
 import { validateProviderRequest } from '../lib/provider/fundingValidation';
+import { rejectGenericBitcoinDeployment } from '../lib/bitcoin/deployment';
+import { listBitcoinWallets } from '../lib/bitcoin/wallet/walletVault';
 import {
   assertAgreementBound,
   assertProviderSender,
@@ -257,6 +259,7 @@ async function handleProviderRequest(
   activeRequestIds.add(request.id);
   try {
     validateProviderRequest(request.type, request.params);
+    if (request.type === 'signAlgorandTransactions') rejectGenericBitcoinDeployment(request.params);
     assertAgreementBound(request.type, request.params);
     if (request.type !== 'connect') {
       await assertConnectionAccounts(request.origin, request.params);
@@ -338,9 +341,25 @@ async function handlePendingRequestMessage(message: PendingRequestMessage): Prom
     if (message.ok && pending) {
       if (pending.type === 'connect') {
         const accounts = message.result as ConnectionAccounts;
+        const chains = (pending.params as { chains?: string[] } | undefined)?.chains;
+        if (
+          chains &&
+          !chains.includes('monero') &&
+          (accounts.moneroAddress !== null || accounts.moneroWalletId !== null)
+        )
+          throw new Error('This connection did not request a Monero address.');
         await activateConnectionSelection(accounts);
         await approveConnection(pending.origin, accounts);
         result = publicConnectionAccounts(accounts);
+        if (chains?.includes('bitcoin')) {
+          const bitcoin = await listBitcoinWallets();
+          result = {
+            ...publicConnectionAccounts(accounts),
+            bitcoinWalletNetwork:
+              bitcoin.wallets.find((wallet) => wallet.id === bitcoin.activeWalletId)?.network ??
+              null,
+          };
+        }
         await approveOrigin(pending.origin);
       } else if (pending.type === 'settleLeakSwap') {
         const receipt = result as { txId?: unknown; confirmedRound?: unknown } | undefined;

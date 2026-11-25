@@ -1,28 +1,35 @@
 import { decryptSeed, encryptSeed } from './seedVault.ts';
 import type { ContextStorage } from './combinedAddressContext.ts';
+import { swapBackupAdapters as ADAPTERS } from '../chains/backupAdapters.ts';
+import type { SwapBackupAdapter } from '../chains/contracts.ts';
+
+export type { SwapBackupAdapter } from '../chains/contracts.ts';
 
 const FORMAT = 'zebgen-swap-backup';
 export const MAX_SWAP_BACKUP_BYTES = 16 * 1024 * 1024;
 const MAX_RECORDS = 500;
-const PREFIXES = [
-  'leakswapShare:',
-  'leakswapHandshake:',
-  'moneroCombinedContext:',
-  'leakswapRecord:',
-  'leakswapSettlementEvidence:',
-  'signedAlgoTransaction:',
-  'leakswapAgreementUse:',
-  'leakSwapDepositAttempt:',
-  'moneroOutgoingActivity:',
-  'leakswapSingleUseKey:',
-];
+
+function adapterFor(key: string): SwapBackupAdapter | undefined {
+  return ADAPTERS.find((adapter) =>
+    adapter.prefixes.some((prefix) => key.startsWith(prefix) && key.length > prefix.length),
+  );
+}
 
 function allowedKey(key: unknown): key is string {
-  return (
-    typeof key === 'string' &&
-    key.length <= 2048 &&
-    PREFIXES.some((prefix) => key.startsWith(prefix) && key.length > prefix.length)
-  );
+  return typeof key === 'string' && key.length <= 2048 && adapterFor(key) !== undefined;
+}
+
+function dedicatedShareKey(key: string): boolean {
+  return adapterFor(key)?.sharePrefixes?.some((prefix) => key.startsWith(prefix)) ?? false;
+}
+
+function plaintextRecord(key: string): boolean {
+  return adapterFor(key)?.plaintextPrefixes?.some((prefix) => key.startsWith(prefix)) ?? false;
+}
+
+function validateDependencies(entries: [string, unknown][]): void {
+  const records = new Map(entries);
+  for (const adapter of ADAPTERS) adapter.validateDependencies?.(records);
 }
 
 interface Envelope {
@@ -83,41 +90,7 @@ async function open(value: unknown, secret: string): Promise<unknown> {
 
 function validateEntry(key: unknown, value: unknown): asserts key is string {
   if (!allowedKey(key)) throw new Error('Unsupported record in swap backup.');
-  if (key.startsWith('leakswapSingleUseKey:')) {
-    if (
-      !/^leakswapSingleUseKey:[0-9a-f]{64}$/.test(key) ||
-      typeof value !== 'string' ||
-      !/^[0-9a-f]{64}$/.test(value)
-    ) {
-      throw new Error('Invalid swap key reservation.');
-    }
-  } else {
-    if (!value || typeof value !== 'object' || Array.isArray(value))
-      throw new Error('Invalid swap backup record.');
-    const record = value as Record<string, unknown>;
-    if (key.startsWith('moneroOutgoingActivity:') || key.startsWith('leakSwapDepositAttempt:')) {
-      if (
-        typeof record.hash !== 'string' ||
-        !/^[0-9a-f]{64}$/i.test(record.hash) ||
-        typeof record.amountAtomic !== 'string' ||
-        !/^\d+$/.test(record.amountAtomic) ||
-        typeof record.feeAtomic !== 'string' ||
-        !/^\d+$/.test(record.feeAtomic) ||
-        !['relaying', 'submitted', 'unknown'].includes(record.state as string)
-      )
-        throw new Error('Invalid backed-up payment journal.');
-    } else if (key.startsWith('leakswapSettlementEvidence:')) {
-      if (
-        typeof record.txId !== 'string' ||
-        !/^[A-Z2-7]{52}$/.test(record.txId) ||
-        typeof record.confirmedRound !== 'string' ||
-        !/^[1-9][0-9]*$/.test(record.confirmedRound) ||
-        typeof record.transaction !== 'string' ||
-        !/^[A-Za-z0-9+/]+={0,2}$/.test(record.transaction)
-      )
-        throw new Error('Invalid backed-up settlement evidence.');
-    } else if (record.version !== 1) throw new Error('Invalid swap backup record version.');
-  }
+  adapterFor(key)!.validateRecord(key, value);
 }
 
 export async function exportSwapBackup(
@@ -129,17 +102,16 @@ export async function exportSwapBackup(
     throw new Error('Use at least 12 characters for the backup password.');
   const stored = await storage.get(null);
   const keys = Object.keys(stored).filter(allowedKey).sort();
-  if (!keys.some((key) => key.startsWith('leakswapShare:')))
+  if (!keys.some(dedicatedShareKey))
     throw new Error('No dedicated swap shares are available to back up.');
   if (keys.length > MAX_RECORDS) throw new Error('Too many swap records for this backup format.');
   const entries: [string, unknown][] = [];
   for (const key of keys) {
-    const value = key.startsWith('leakswapSingleUseKey:')
-      ? stored[key]
-      : await open(stored[key], walletSecret);
+    const value = plaintextRecord(key) ? stored[key] : await open(stored[key], walletSecret);
     validateEntry(key, value);
     entries.push([key, value]);
   }
+  validateDependencies(entries);
   const payload = { format: FORMAT, version: 1, createdAt: new Date().toISOString(), entries };
   if (new TextEncoder().encode(JSON.stringify(payload)).length > MAX_SWAP_BACKUP_BYTES / 4)
     throw new Error('Swap backup is too large.');
@@ -176,18 +148,23 @@ export async function restoreSwapBackup(
     payload.entries.length > MAX_RECORDS
   )
     throw new Error('Invalid swap backup contents.');
-  const restored: Record<string, unknown> = {};
+  const entries: [string, unknown][] = [];
+  const keys = new Set<string>();
   for (const entry of payload.entries) {
     if (!Array.isArray(entry) || entry.length !== 2) throw new Error('Invalid swap backup entry.');
     const [key, value] = entry;
     validateEntry(key, value);
-    if (Object.hasOwn(restored, key)) throw new Error('Duplicate swap backup entry.');
-    restored[key] = key.startsWith('leakswapSingleUseKey:')
-      ? value
-      : await seal(value, walletSecret);
+    if (keys.has(key)) throw new Error('Duplicate swap backup entry.');
+    keys.add(key);
+    entries.push([key, value]);
   }
-  if (!Object.keys(restored).some((key) => key.startsWith('leakswapShare:')))
+  if (!entries.some(([key]) => dedicatedShareKey(key)))
     throw new Error('Backup contains no dedicated swap shares.');
+  validateDependencies(entries);
+  const restored: Record<string, unknown> = {};
+  for (const [key, value] of entries) {
+    restored[key] = plaintextRecord(key) ? value : await seal(value, walletSecret);
+  }
   return navigator.locks.request('leakswap-backup-restore', async () => {
     if (Object.keys(await storage.get(null)).some(allowedKey))
       throw new Error(

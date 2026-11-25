@@ -1,4 +1,8 @@
 import type { ZebgenScanCombinedMoneroFundingParams } from './types';
+import {
+  isBitcoinRequestType,
+  validateBitcoinProviderRequest,
+} from '../bitcoin/provider/requests.ts';
 
 const REQUEST_TYPES = new Set([
   'connect',
@@ -19,8 +23,29 @@ const REQUEST_TYPES = new Set([
 ]);
 
 export function validateProviderRequest(type: unknown, params: unknown): void {
+  if (isBitcoinRequestType(type)) {
+    validateBitcoinProviderRequest(type, params);
+    return;
+  }
   if (typeof type !== 'string' || !REQUEST_TYPES.has(type)) {
     throw new Error('Unsupported Zebgen request type.');
+  }
+  if (type === 'connect') {
+    const input = (params === undefined ? {} : params) as Record<string, unknown> | null;
+    if (
+      !input ||
+      typeof input !== 'object' ||
+      Array.isArray(input) ||
+      Object.keys(input).some((key) => key !== 'chains') ||
+      (input.chains !== undefined &&
+        (!Array.isArray(input.chains) ||
+          !input.chains.includes('algorand') ||
+          input.chains.length > 3 ||
+          new Set(input.chains).size !== input.chains.length ||
+          input.chains.some((chain) => !['algorand', 'monero', 'bitcoin'].includes(chain))))
+    ) {
+      throw new Error('Invalid connection chain selection.');
+    }
   }
   if (type === 'scanCombinedMoneroFunding') validateFundingParams(params);
   if (type === 'settleLeakSwap') {

@@ -4,6 +4,7 @@ import { browser } from 'wxt/browser';
 import algosdk from 'algosdk';
 import algorandLogo from '../../assets/algorand_logo.png';
 import moneroLogo from '../../assets/monero_logo.png';
+import bitcoinLogo from '../../assets/bitcoin_logo.svg';
 import { listSwapRecords } from '../../lib/wallet/swapRecords';
 import { getNetworkSettings } from '../../lib/network/networkStore';
 import { formatAtomic } from '../../lib/wallet/formatAtomic';
@@ -14,6 +15,10 @@ import SwapRecoveryTools from './SwapRecoveryTools';
 import SwapBackupTools from './SwapBackupTools';
 import { formatRoundDeadline } from 'leakswap-utils/dist/swapTiming.js';
 import { BETA_SWAP_ORIGIN, swapOrigin } from '../../lib/provider/swapOrigin';
+import {
+  listSavedBitcoinSwaps,
+  type SavedBitcoinSwap,
+} from '../../lib/bitcoin/wallet/swapInventory';
 
 interface LeakSwapPanelProps {
   lockSecret?: string | null;
@@ -27,9 +32,11 @@ export default function LeakSwapPanel({ lockSecret, onRecover }: LeakSwapPanelPr
   const [shares, setShares] = useState<Awaited<ReturnType<typeof listSwapShares>>>([]);
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   const [refresh, setRefresh] = useState(0);
+  const [bitcoinSwaps, setBitcoinSwaps] = useState<SavedBitcoinSwap[]>([]);
   useEffect(() => {
     setSwaps([]);
     setShares([]);
+    setBitcoinSwaps([]);
     setError(null);
   }, [lockSecret]);
   useEffect(() => {
@@ -50,6 +57,17 @@ export default function LeakSwapPanel({ lockSecret, onRecover }: LeakSwapPanelPr
     setLoading(true);
     setError(null);
     async function load() {
+      try {
+        const bitcoinInventory = await listSavedBitcoinSwaps(secret);
+        if (cancelled) return;
+        setBitcoinSwaps(bitcoinInventory);
+      } catch (failure) {
+        console.error('Could not load saved Bitcoin swaps.', failure);
+        if (!cancelled) {
+          setBitcoinSwaps([]);
+          setError('Could not verify saved Bitcoin swaps. Monero records are loaded separately.');
+        }
+      }
       const inventory = await listSwapShares(secret);
       if (cancelled) return;
       setShares(inventory);
@@ -154,12 +172,28 @@ export default function LeakSwapPanel({ lockSecret, onRecover }: LeakSwapPanelPr
   return (
     <section className="leakswap-view" aria-busy={loading}>
       <h2>LeakSwap</h2>
-      <div className="swap-pair" aria-label="Algorand to Monero">
-        <img src={algorandLogo} alt="" />
-        <strong>Algorand</strong>
+      <div className="swap-pair" role="img" aria-label="ALGO or USDC swaps with XMR or BTC">
+        <div className="swap-pair-side" aria-hidden="true">
+          <div className="swap-pair-token">
+            <img src={algorandLogo} alt="" />
+            <strong>Algorand</strong>
+          </div>
+          <div className="swap-pair-token swap-pair-token-secondary">
+            <img src={browser.runtime.getURL('/tokens/usdc.png')} alt="" />
+            <strong>USDC</strong>
+          </div>
+        </div>
         <ArrowLeftRight size={18} />
-        <strong>Monero</strong>
-        <img src={moneroLogo} alt="" />
+        <div className="swap-pair-side swap-pair-side-counterparty" aria-hidden="true">
+          <div className="swap-pair-token">
+            <img src={moneroLogo} alt="" />
+            <strong>Monero</strong>
+          </div>
+          <div className="swap-pair-token swap-pair-token-secondary">
+            <img src={bitcoinLogo} alt="" />
+            <strong>Bitcoin</strong>
+          </div>
+        </div>
       </div>
       <a
         className="app-link new-swap"
@@ -193,7 +227,9 @@ export default function LeakSwapPanel({ lockSecret, onRecover }: LeakSwapPanelPr
         </p>
       ) : null}
       {loading && !rows.length ? <p role="status">Loading swaps...</p> : null}
-      {!loading && !error && !rows.length ? <p className="hint">No saved swaps yet.</p> : null}
+      {!loading && !error && !rows.length && !bitcoinSwaps.length ? (
+        <p className="hint">No saved swaps yet.</p>
+      ) : null}
       {!loading && rows.length > 0 && !active.length ? (
         <p className="hint">No active swaps found.</p>
       ) : null}
@@ -203,6 +239,53 @@ export default function LeakSwapPanel({ lockSecret, onRecover }: LeakSwapPanelPr
           <summary>Archived swaps ({history.length})</summary>
           {history.map(swapRow)}
         </details>
+      ) : null}
+      {bitcoinSwaps.length ? (
+        <section aria-label="Saved Bitcoin swaps">
+          <h3>Bitcoin swaps ({bitcoinSwaps.length})</h3>
+          {bitcoinSwaps.map((swap) => (
+            <article
+              className="swap-list-item"
+              key={`${swap.genesisHash}:${swap.agreementDigest}:${swap.algoAddress}`}
+            >
+              <div className="swap-row-heading">
+                <h4>
+                  {swap.asset} / BTC{swap.appId ? ` · Swap ${swap.appId}` : ''}
+                </h4>
+                <span>{swap.role === 'ali' ? `You send ${swap.asset}` : 'You send BTC'}</span>
+              </div>
+              <p role="status">
+                {swap.state === 'retained'
+                  ? 'BTC control recovered · no transfer required'
+                  : swap.state === 'transfer-saved'
+                    ? 'BTC transfer saved · check confirmation'
+                    : swap.state === 'active'
+                      ? 'Swap in progress · check current state'
+                      : 'Agreement accepted · resume swap'}
+              </p>
+              <dl className="swap-facts">
+                <dt>Bitcoin network</dt>
+                <dd>{swap.network}</dd>
+                <dt>Agreed BTC amount</dt>
+                <dd>{formatAtomic(swap.satoshis, 8)} BTC</dd>
+                <dt>{swap.state === 'retained' ? 'Recovered address' : 'Swap BTC address'}</dt>
+                <dd style={{ overflowWrap: 'anywhere' }}>{swap.address}</dd>
+                <dt>Balance</dt>
+                <dd>Not checked</dd>
+                <dt>Backup</dt>
+                <dd>Dedicated shares require an encrypted swap backup.</dd>
+              </dl>
+              <a
+                className="app-link"
+                href={`${swapOrigin(swap.origin)}/bitcoin#btcSwap=${swap.agreementDigest}`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Open swap <ExternalLink size={16} />
+              </a>
+            </article>
+          ))}
+        </section>
       ) : null}
       <SwapRecoveryTools lockSecret={lockSecret} />
       {lockSecret ? <SwapBackupTools onRestore={() => setRefresh((value) => value + 1)} /> : null}
