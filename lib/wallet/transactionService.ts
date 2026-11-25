@@ -27,11 +27,6 @@ import {
   resolveBitcoinFeeRate,
   signBitcoinPayment,
 } from '../bitcoin/transactions';
-import {
-  getBitcoinBackend,
-  getBitcoinEndpoint,
-  hasBitcoinHostPermission,
-} from '../bitcoin/networkConnection';
 import { createBitcoinWalletClient } from '../bitcoin/wallet/walletClient';
 import { loadBitcoinWallet, withBitcoinWalletSigningKey } from '../bitcoin/wallet/walletVault';
 import type { BitcoinNetworkId } from '../bitcoin/wallet/keyMaterial';
@@ -164,14 +159,6 @@ type RelayFunction = (
   txHex: string,
 ) => Promise<string>;
 
-async function bitcoinSendClient(network: BitcoinNetworkId, lockSecret: string, walletId?: number) {
-  const backend = await getBitcoinBackend(network);
-  const endpoint = backend === 'esplora' ? await getBitcoinEndpoint(network) : null;
-  if (backend === 'esplora' && (!endpoint || !(await hasBitcoinHostPermission(endpoint))))
-    throw new Error('Configure and authorize the selected Esplora endpoint in Zebgen.');
-  return createBitcoinWalletClient(network, backend, endpoint, lockSecret, walletId);
-}
-
 function relayFunction(): RelayFunction {
   const relay = (moneroWasm as unknown as { relayTransaction?: RelayFunction }).relayTransaction;
   if (!relay)
@@ -234,7 +221,10 @@ export async function prepareTransaction(
       const wallet = await loadBitcoinWallet(request.walletId, request.lockSecret);
       if (wallet.address !== request.primaryAddress || wallet.network !== request.network)
         throw new Error('Sender wallet changed. Prepare the transaction again.');
-      const client = await bitcoinSendClient(request.network, request.lockSecret, wallet.id);
+      const client = await createBitcoinWalletClient(request.network, {
+        lockSecret: request.lockSecret,
+        walletId: wallet.id,
+      });
       const snapshot = await client.getSnapshot(wallet.address, AbortSignal.timeout(15_000));
       const feeRate = await resolveBitcoinFeeRate(
         client,
@@ -398,7 +388,7 @@ export async function submitPreparedTransaction(
     if (transaction.chain === 'algorand') {
       hash = await submitAlgoPayment(transaction.endpoint, transaction.signed);
     } else if (transaction.chain === 'bitcoin') {
-      const client = await bitcoinSendClient(transaction.network, lockSecret);
+      const client = await createBitcoinWalletClient(transaction.network);
       relayAttempted = true;
       hash = await client.broadcast(transaction.transaction, AbortSignal.timeout(15_000));
     } else {

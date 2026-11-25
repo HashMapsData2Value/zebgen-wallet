@@ -47,17 +47,9 @@ import {
 import { decryptSeed, encryptSeed } from '../../wallet/seedVault';
 import { createConfiguredBitcoinCore, getBitcoinCoreSettings } from '../core/connection';
 import type { BitcoinCore } from '../core/client';
-import {
-  getBitcoinBackend,
-  getBitcoinEndpoint,
-  hasBitcoinHostPermission,
-} from '../networkConnection';
-import { createBitcoinWalletClient } from './walletClient';
-import {
-  listBitcoinWallets,
-  loadBitcoinWallet,
-  withBitcoinWalletSigningKey,
-} from './walletVault';
+import { getBitcoinBackend, getBitcoinEndpoint } from '../networkConnection';
+import { createBitcoinWalletClient, resolveBitcoinBackend } from './walletClient';
+import { listBitcoinWallets, loadBitcoinWallet, withBitcoinWalletSigningKey } from './walletVault';
 import { loadConfirmedBitcoinDeployment } from './deploySwap';
 
 export type BitcoinLifecycleAction =
@@ -106,9 +98,16 @@ async function context(params: BitcoinLifecycleParams, secret: string, origin: s
     !/^[0-9a-f]{64}$/.test(params.agreementDigest) ||
     !/^[1-9][0-9]{0,19}$/.test(params.appId) ||
     BigInt(params.appId) > 0xffffffffffffffffn ||
-    !['deposit', 'confirmations', 'ready', 'claim', 'refund', 'punish', 'inspect', 'recover'].includes(
-      params.action,
-    ) ||
+    ![
+      'deposit',
+      'confirmations',
+      'ready',
+      'claim',
+      'refund',
+      'punish',
+      'inspect',
+      'recover',
+    ].includes(params.action) ||
     (params.maxFeeSatoshis !== 'auto' && !/^[1-9][0-9]{0,7}$/.test(params.maxFeeSatoshis)) ||
     (params.feeRate !== 'auto' &&
       (!/^[1-9][0-9]{0,4}$/.test(params.feeRate) || BigInt(params.feeRate) > 10_000n)) ||
@@ -144,12 +143,7 @@ async function context(params: BitcoinLifecycleParams, secret: string, origin: s
   const endpointBtc =
     backend === 'esplora' ? await getBitcoinEndpoint(deposit.network.network) : null;
   const queriesBitcoin = !['refund', 'punish', 'inspect'].includes(params.action);
-  if (
-    queriesBitcoin &&
-    backend === 'esplora' &&
-    (!endpointBtc || !(await hasBitcoinHostPermission(endpointBtc)))
-  )
-    throw new Error('Configure and authorize the selected Esplora endpoint in Zebgen.');
+  if (queriesBitcoin) await resolveBitcoinBackend(deposit.network.network);
   const coreSettings =
     backend === 'core' ? await getBitcoinCoreSettings(deposit.network.network) : null;
   if (queriesBitcoin && backend === 'core')
@@ -239,10 +233,7 @@ async function bitcoinClient(
 ) {
   const client = await createBitcoinWalletClient(
     owner.deposit.network.network,
-    owner.backend,
-    owner.endpointBtc,
-    secret,
-    ordinaryWalletId,
+    ordinaryWalletId === undefined ? undefined : { lockSecret: secret, walletId: ordinaryWalletId },
   );
   if (owner.backend === 'core')
     await (client as BitcoinCore).watchSwapPublicKey(owner.deposit.publicKey);
@@ -258,7 +249,9 @@ export async function prepareBitcoinLifecycle(
   const saved = await readJournal(owner, secret);
   const priorAction = saved.actions?.[params.action as BitcoinContractAction];
   const funding =
-    ['recover', 'inspect'].includes(params.action) || priorAction ? null : await fundedApplication(owner);
+    ['recover', 'inspect'].includes(params.action) || priorAction
+      ? null
+      : await fundedApplication(owner);
   const needsWallet =
     params.action === 'deposit' || (params.action === 'recover' && !params.retain);
   const inventory = needsWallet ? await listBitcoinWallets() : null;
@@ -481,7 +474,9 @@ export async function reviewBitcoinLifecycle(
       )
     : null;
   const funding =
-    priorReceipt || ['recover', 'inspect'].includes(owner.params.action) ? null : await fundedApplication(owner);
+    priorReceipt || ['recover', 'inspect'].includes(owner.params.action)
+      ? null
+      : await fundedApplication(owner);
   const query =
     ['deposit', 'confirmations', 'ready', 'claim', 'recover'].includes(owner.params.action) &&
     !priorReceipt;
@@ -490,9 +485,10 @@ export async function reviewBitcoinLifecycle(
   const evidence = snapshot ? inspectBitcoinSwapDeposit(owner.agreement, snapshot) : null;
   let payment: BitcoinPaymentReview | null = null;
   let control: BitcoinRecoveredControl | null = null;
-  const settlement = owner.params.action === 'inspect'
-    ? await verifiedSettlementReceipt(owner, saved, secret)
-    : null;
+  const settlement =
+    owner.params.action === 'inspect'
+      ? await verifiedSettlementReceipt(owner, saved, secret)
+      : null;
   const maximumFee = () =>
     owner.params.maxFeeSatoshis !== 'auto'
       ? BigInt(owner.params.maxFeeSatoshis)
@@ -624,8 +620,13 @@ async function verifiedRecoverySettlement(
   }
   const terminal = saved.actions?.claim ?? saved.actions?.refund ?? saved.actions?.punish;
   const terminalBytes = owner.params.action === 'inspect' ? terminal?.unsigned.at(-1) : undefined;
-  const txId = owner.params.settlementTxId ?? saved.control?.txId ?? saved.recovery?.settlementTxId ??
-    (terminalBytes ? algosdk.decodeUnsignedTransaction(base64ToBytes(terminalBytes)).txID() : undefined);
+  const txId =
+    owner.params.settlementTxId ??
+    saved.control?.txId ??
+    saved.recovery?.settlementTxId ??
+    (terminalBytes
+      ? algosdk.decodeUnsignedTransaction(base64ToBytes(terminalBytes)).txID()
+      : undefined);
   if (!txId) throw new Error('Provide the confirmed counterparty settlement transaction ID.');
   if (saved.control?.txId === txId) {
     assertBitcoinRecoveredControl(
@@ -683,7 +684,13 @@ async function verifiedSettlementReceipt(
   secret: string,
 ) {
   const confirmed = await verifiedRecoverySettlement(owner, saved, secret);
-  const kind = verifyBitcoinSettlement(owner.agreement, BigInt(owner.params.appId), confirmed.transaction, confirmed.round, confirmed.txId);
+  const kind = verifyBitcoinSettlement(
+    owner.agreement,
+    BigInt(owner.params.appId),
+    confirmed.transaction,
+    confirmed.round,
+    confirmed.txId,
+  );
   return { kind, txId: confirmed.txId, confirmedRound: String(confirmed.round) };
 }
 
@@ -1241,10 +1248,19 @@ export async function executeBitcoinLifecycle(
   const action = reviewed.prepared.params.action;
   if (action === 'inspect') {
     const owner = await assertPrepared(reviewed.prepared, secret, origin);
-    const settlement = await verifiedSettlementReceipt(owner, await readJournal(owner, secret), secret);
+    const settlement = await verifiedSettlementReceipt(
+      owner,
+      await readJournal(owner, secret),
+      secret,
+    );
     if (!reviewed.settlement || JSON.stringify(settlement) !== JSON.stringify(reviewed.settlement))
       throw new Error('The confirmed settlement changed. Review it again.');
-    return { agreementDigest: owner.params.agreementDigest, appId: owner.params.appId, action, settlement };
+    return {
+      agreementDigest: owner.params.agreementDigest,
+      appId: owner.params.appId,
+      action,
+      settlement,
+    };
   }
   if (action === 'confirmations') {
     const owner = await assertPrepared(reviewed.prepared, secret, origin);

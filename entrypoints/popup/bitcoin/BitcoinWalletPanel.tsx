@@ -34,13 +34,9 @@ import NetworkBadge from '../NetworkBadge';
 import { networkColor } from '../../../lib/network/networks';
 import BitcoinBalance from './BitcoinBalance';
 import type { BitcoinRecoveryBackup, BitcoinRecoveryMetadata } from '../../../lib/bitcoin/recovery';
-import {
-  createBitcoinClient,
-  getBitcoinEndpoint,
-  hasBitcoinHostPermission,
-  getBitcoinBackend,
-} from '../../../lib/bitcoin/networkConnection';
+import { getBitcoinBackend } from '../../../lib/bitcoin/networkConnection';
 import { createConfiguredBitcoinCore } from '../../../lib/bitcoin/core/connection';
+import { createBitcoinWalletClient } from '../../../lib/bitcoin/wallet/walletClient';
 
 type View = 'wallet' | 'source' | 'generate' | 'import' | 'confirm' | 'reveal';
 const NETWORKS: Record<BitcoinNetworkId, string> = {
@@ -229,17 +225,8 @@ export default function BitcoinWalletPanel({
       let recoveryMetadata = metadata;
       if (metadata.origin === 'generated') {
         try {
-          const selected = await getBitcoinBackend(network);
-          let client;
-          if (selected === 'core') {
-            client = await createConfiguredBitcoinCore(network);
-          } else if (selected === 'esplora') {
-            const endpoint = await getBitcoinEndpoint(network);
-            if (endpoint && (await hasBitcoinHostPermission(endpoint)))
-              client = createBitcoinClient(network, endpoint);
-          }
-          if (client)
-            recoveryMetadata = { ...metadata, birth: await client.getCheckpoint(undefined, 6) };
+          const client = await createBitcoinWalletClient(network);
+          recoveryMetadata = { ...metadata, birth: await client.getCheckpoint(undefined, 6) };
         } catch (failure) {
           console.error(
             'Unable to verify new Bitcoin wallet birth height; keeping it unknown',

@@ -699,7 +699,10 @@ function fixture({ asa = false, fundingMode = false } = {}) {
       hasBitcoinHostPermission: async () => true,
       createBitcoinClient: () => client,
     },
-    './walletClient': { createBitcoinWalletClient: async () => client },
+    './walletClient': {
+      createBitcoinWalletClient: async () => client,
+      resolveBitcoinBackend: async () => ({ backend: 'esplora', endpoint: state.node }),
+    },
     './walletVault': {
       listBitcoinWallets: async () => ({ activeWalletId: state.wallet.id }),
       loadBitcoinWallet: async () => state.wallet,
@@ -1608,14 +1611,24 @@ test('confirmed ALGO/ASA counterparty settlements recover BTC locally and resume
       });
       state.appDeleted = true;
       state.round = 201n;
-      const inspectionState = () => structuredClone({
-        data: state.data, queries: state.queries, broadcasts: state.broadcasts,
-        signatures: state.signatures, algoSignatures: state.algoSignatures, shareUnlocks: state.shareUnlocks,
-      });
+      const inspectionState = () =>
+        structuredClone({
+          data: state.data,
+          queries: state.queries,
+          broadcasts: state.broadcasts,
+          signatures: state.signatures,
+          algoSignatures: state.algoSignatures,
+          shareUnlocks: state.shareUnlocks,
+        });
       const beforeInspection = inspectionState();
       const inspection = await api.reviewBitcoinLifecycle(
-        await api.prepareBitcoinLifecycle({ ...params, action: 'inspect', settlementTxId: transaction.txID() }, secret, site),
-        secret, site,
+        await api.prepareBitcoinLifecycle(
+          { ...params, action: 'inspect', settlementTxId: transaction.txID() },
+          secret,
+          site,
+        ),
+        secret,
+        site,
       );
       assert.equal(inspection.payment, null);
       assert.equal(inspection.evidence, null);
@@ -1683,7 +1696,10 @@ test('confirmed ALGO/ASA counterparty settlements recover BTC locally and resume
       assert.equal(retainedRow.appId, params.appId);
       assert.equal(retainedRow.role, role);
       assert.equal(retainedRow.settlementTxId, transaction.txID());
-      assert.deepEqual(JSON.parse(JSON.stringify(retainedRow.agreement)), JSON.parse(JSON.stringify(agreement)));
+      assert.deepEqual(
+        JSON.parse(JSON.stringify(retainedRow.agreement)),
+        JSON.parse(JSON.stringify(agreement)),
+      );
       assert.equal(retainedRow.settlement.kind, role === 'ali' ? 'claim' : 'refund');
       assert.equal(retainedRow.settlement.txId, transaction.txID());
       assert.match(retainedRow.settlement.confirmedRound, /^[1-9][0-9]*$/);
@@ -1755,7 +1771,10 @@ test('confirmed ALGO/ASA counterparty settlements recover BTC locally and resume
       assert.equal(transferRow.settlementTxId, transaction.txID());
       assert.equal(transferRow.settlement.txId, transaction.txID());
       assert.equal(transferRow.settlement.confirmedRound, '201');
-      assert.doesNotMatch(JSON.stringify(transferRow).replace(/"signature":"[0-9a-f]+"/g, ''), /private|ciphertext|psbt|signed/);
+      assert.doesNotMatch(
+        JSON.stringify(transferRow).replace(/"signature":"[0-9a-f]+"/g, ''),
+        /private|ciphertext|psbt|signed/,
+      );
       const sealed = async (value, password = secret) => {
         const encrypted = await seedVault.encryptSeed(
           new TextEncoder().encode(JSON.stringify(value)),

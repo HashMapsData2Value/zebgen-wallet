@@ -17,6 +17,7 @@ import {
   hasBitcoinHostPermission,
   getBitcoinBackend,
 } from '../../../lib/bitcoin/networkConnection';
+import { createBitcoinWalletClient } from '../../../lib/bitcoin/wallet/walletClient';
 import {
   loadBitcoinWalletRecovery,
   type BitcoinWalletSummary,
@@ -75,15 +76,7 @@ function BitcoinPendingTransactions({
       setState({ status: 'loading' });
       try {
         backend = await getBitcoinBackend(wallet.network);
-        request.signal.throwIfAborted();
-        let client;
-        if (backend === 'core') client = await createConfiguredBitcoinCore(wallet.network);
-        else {
-          const endpoint = await getBitcoinEndpoint(wallet.network);
-          if (!endpoint || !(await hasBitcoinHostPermission(endpoint)))
-            throw new Error('Connect a Bitcoin server to inspect pending transactions.');
-          client = createBitcoinClient(wallet.network, endpoint);
-        }
+        const client = await createBitcoinWalletClient(wallet.network);
         request.signal.throwIfAborted();
         const activity = await client.getPendingTransactions(wallet.address, request.signal);
         if (live && !request.signal.aborted)
