@@ -699,6 +699,7 @@ function fixture({ asa = false, fundingMode = false } = {}) {
       hasBitcoinHostPermission: async () => true,
       createBitcoinClient: () => client,
     },
+    './walletClient': { createBitcoinWalletClient: async () => client },
     './walletVault': {
       listBitcoinWallets: async () => ({ activeWalletId: state.wallet.id }),
       loadBitcoinWallet: async () => state.wallet,

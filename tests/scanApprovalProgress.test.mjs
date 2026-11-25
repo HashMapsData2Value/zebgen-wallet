@@ -66,6 +66,7 @@ test('missing funding wallet is rejected before unlock and network-dependent acc
       jsx: ts.JsxEmit.ReactJSX,
     },
   }).outputText;
+  // useState call order in ExternalRequestApp; Bitcoin review state sits at 7 and 9-14.
   const values = [
     { type: 'acceptSwapInvite', origin: 'https://app.leakswap.com', params: { link: 'invite' } },
     null,
@@ -75,6 +76,13 @@ test('missing funding wallet is rejected before unlock and network-dependent acc
     'unlock',
     'pin',
     null,
+    null,
+    null,
+    null,
+    null,
+    false,
+    '',
+    false,
     false,
     'unlocking',
     null,
@@ -95,7 +103,7 @@ test('missing funding wallet is rejected before unlock and network-dependent acc
             return [
               values[index],
               (value) => {
-                if (index === 7) message = value;
+                if (index === 8) message = value;
               },
             ];
           },
@@ -119,6 +127,7 @@ test('missing funding wallet is rejected before unlock and network-dependent acc
             throw new Error('Must not unlock');
           },
         };
+      if (name.endsWith('/bitcoin/provider/requests')) return { isBitcoinRequestType: () => false };
       return {};
     },
   });

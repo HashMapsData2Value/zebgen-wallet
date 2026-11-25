@@ -97,6 +97,7 @@ function harness() {
     './bitcoin/BitcoinDeploymentReview': {},
     './bitcoin/BitcoinFundingReview': {},
     './bitcoin/BitcoinLifecycleReview': {},
+    './bitcoin/BitcoinFeeRateInput': {},
     '../../lib/bitcoin/wallet/deploySwap': {},
     '../../lib/bitcoin/wallet/fundSwap': {},
     '../../lib/bitcoin/wallet/swapLifecycle': {},
