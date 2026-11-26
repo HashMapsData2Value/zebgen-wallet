@@ -12,10 +12,8 @@ import {
   type SignedOffer,
   type SignedAcceptance,
 } from 'leakswap-utils/dist/swapHandshake.js';
-import { getNetworkSettings } from '../network/networkStore';
 import { listBitcoinWallets, loadBitcoinWallet } from '../bitcoin/wallet/walletVault';
-import { verifyAlgorandGenesis } from '../network/chainIdentity';
-import { bytesToBase64 } from '../provider/base64';
+import { connectVerifiedAlgod } from '../algorand/verifiedAlgod';
 import {
   deriveActiveSeedAlgoAddressAtIndex,
   signSwapHandshake,
@@ -112,14 +110,11 @@ export function validateInviteTerms(value: unknown): asserts value is SwapInvite
 }
 
 async function ownIdentity(secret: string) {
-  const settings = await getNetworkSettings();
-  const endpoint = settings.algorand.algod;
-  const algod = new algosdk.Algodv2(endpoint.token, endpoint.server, endpoint.port);
-  const params = await algod.getTransactionParams().do();
-  verifyAlgorandGenesis(settings.algorand.network, params.genesisID ?? '', endpoint.server);
-  if (!params.genesisHash) throw new Error('Algod genesis hash is unavailable.');
+  const { settings, algod, genesisHash } = await connectVerifiedAlgod({
+    mismatch: 'Algod genesis hash is unavailable.',
+  });
   const { algoAddress } = await deriveActiveSeedAlgoAddressAtIndex(secret, 0);
-  return { settings, algod, algoAddress, genesisHash: bytesToBase64(params.genesisHash) };
+  return { settings, algod, algoAddress, genesisHash };
 }
 
 export async function resolveSwapWalletId(

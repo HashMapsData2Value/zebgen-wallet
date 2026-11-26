@@ -2,7 +2,7 @@ import algosdk from 'algosdk';
 import { browser } from 'wxt/browser';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import { getNetworkSettings } from '../network/networkStore';
-import { verifyAlgorandGenesis } from '../network/chainIdentity';
+import { connectVerifiedAlgod } from '../algorand/verifiedAlgod';
 import { bytesToBase64, base64ToBytes } from '../provider/base64';
 import { swapOrigin } from '../provider/swapOrigin.ts';
 import type { ZebgenSavedLeakSwap, ZebgenSaveLeakSwapParams } from '../provider/types';
@@ -80,15 +80,7 @@ async function reserveUse(
   );
 }
 
-async function chain() {
-  const settings = await getNetworkSettings();
-  const endpoint = settings.algorand.algod;
-  const algod = new algosdk.Algodv2(endpoint.token, endpoint.server, endpoint.port);
-  const params = await algod.getTransactionParams().do();
-  verifyAlgorandGenesis(settings.algorand.network, params.genesisID ?? '', endpoint.server);
-  if (!params.genesisHash) throw new Error('Algod did not return its genesis hash.');
-  return { settings, algod, genesisHash: bytesToBase64(params.genesisHash) };
-}
+const chain = () => connectVerifiedAlgod({ mismatch: 'Algod did not return its genesis hash.' });
 
 export async function saveVerifiedLeakSwap(
   params: ZebgenSaveLeakSwapParams,

@@ -1,9 +1,7 @@
 import { browser } from 'wxt/browser';
 import algosdk from 'algosdk';
 import { deriveActiveSeedAlgoAddressAtIndex } from './algoWallet';
-import { getNetworkSettings } from '../network/networkStore';
-import { verifyAlgorandGenesis } from '../network/chainIdentity';
-import { bytesToBase64 } from '../provider/base64';
+import { connectVerifiedAlgod } from '../algorand/verifiedAlgod';
 import { openRecord, sealRecord } from './seedVault';
 import { getMoneroKeyMaterialFromPrivateSpendKey, type MoneroKeyMaterial } from './moneroWallet';
 
@@ -99,16 +97,11 @@ export async function unlockSwapShare(
   const record = await readShare(walletId, secret);
   if (expectedNetwork !== undefined && record.network !== expectedNetwork)
     throw new Error('Swap share network does not match the saved context.');
-  const settings = await getNetworkSettings();
   const { algoAddress } = await deriveActiveSeedAlgoAddressAtIndex(secret, 0);
-  const endpoint = settings.algorand.algod;
-  const params = await new algosdk.Algodv2(endpoint.token, endpoint.server, endpoint.port)
-    .getTransactionParams()
-    .do();
-  verifyAlgorandGenesis(settings.algorand.network, params.genesisID ?? '', endpoint.server);
+  const { settings, genesisHash } = await connectVerifiedAlgod();
   if (
-    !params.genesisHash ||
-    record.genesisHash !== bytesToBase64(params.genesisHash) ||
+    !genesisHash ||
+    record.genesisHash !== genesisHash ||
     record.network !== settings.monero.network ||
     record.algoAddress !== algoAddress
   )
@@ -141,14 +134,8 @@ export async function listSwapShares(secret: string) {
 export async function listCurrentSwapShares(secret: string) {
   const shares = await listSwapShares(secret);
   if (!shares.length) return [];
-  const settings = await getNetworkSettings();
   const { algoAddress } = await deriveActiveSeedAlgoAddressAtIndex(secret, 0);
-  const endpoint = settings.algorand.algod;
-  const params = await new algosdk.Algodv2(endpoint.token, endpoint.server, endpoint.port)
-    .getTransactionParams()
-    .do();
-  verifyAlgorandGenesis(settings.algorand.network, params.genesisID ?? '', endpoint.server);
-  const genesisHash = params.genesisHash ? bytesToBase64(params.genesisHash) : '';
+  const { settings, genesisHash } = await connectVerifiedAlgod();
   return shares.filter(
     (share) =>
       share.algoAddress === algoAddress &&

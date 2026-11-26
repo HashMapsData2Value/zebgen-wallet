@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
+import { withVerifiedAlgod } from './helpers/verifiedAlgod.mjs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { formatAtomic } from '../lib/wallet/formatAtomic.ts';
@@ -742,7 +743,7 @@ function fixture({ asa = false, fundingMode = false } = {}) {
     ).outputText;
     runInNewContext(compiled, {
       exports,
-      require: (name) => modules[name] ?? require(name),
+      require: withVerifiedAlgod((name) => modules[name] ?? require(name), { prefix: '../../' }),
       Uint8Array,
       TextEncoder,
       TextDecoder,

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { test } from 'node:test';
 import ts from 'typescript';
+import { withVerifiedAlgod } from './helpers/verifiedAlgod.mjs';
 import algosdk from 'algosdk';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import * as seedVault from '../lib/wallet/seedVault.ts';
@@ -365,11 +366,11 @@ function harness(
     const api = {};
     runInNewContext(compiled, {
       exports: api,
-      require: (name) => {
+      require: withVerifiedAlgod((name) => {
         if (name === '../provider/swapOrigin.ts') return swapOrigins;
         if (!(name in modules)) throw new Error('Unexpected import: ' + name);
         return modules[name];
-      },
+      }),
       Uint8Array,
       TextEncoder,
       TextDecoder,

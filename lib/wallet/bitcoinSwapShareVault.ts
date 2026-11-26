@@ -10,9 +10,7 @@ import {
   combineSecp256k1PublicKeys,
 } from 'leakswap-utils/dist/secp256k1.js';
 import { deriveActiveSeedAlgoAddressAtIndex } from './algoWallet';
-import { getNetworkSettings } from '../network/networkStore';
-import { verifyAlgorandGenesis } from '../network/chainIdentity';
-import { bytesToBase64 } from '../provider/base64';
+import { connectVerifiedAlgod } from '../algorand/verifiedAlgod';
 import { swapOrigin } from '../provider/swapOrigin.ts';
 import { openRecord, sealRecord } from './seedVault';
 
@@ -45,16 +43,11 @@ async function binding(value: BitcoinSwapOffer, role: Role, origin: string, secr
   const offer = canonicalBitcoinOffer(value);
   if (role !== 'ali' && role !== 'xin') throw new Error('Invalid Bitcoin swap share role.');
   const site = swapOrigin(origin);
-  const settings = await getNetworkSettings();
-  const endpoint = settings.algorand.algod;
-  const params = await new algosdk.Algodv2(endpoint.token, endpoint.server, endpoint.port)
-    .getTransactionParams()
-    .do();
-  verifyAlgorandGenesis(settings.algorand.network, params.genesisID ?? '', endpoint.server);
+  const { genesisHash } = await connectVerifiedAlgod();
   const { algoAddress } = await deriveActiveSeedAlgoAddressAtIndex(secret, 0);
   if (
-    !params.genesisHash ||
-    bytesToBase64(params.genesisHash) !== offer.algoGenesisHash ||
+    !genesisHash ||
+    genesisHash !== offer.algoGenesisHash ||
     (role === 'ali' ? algoAddress !== offer.aliAlgoAddress : algoAddress === offer.aliAlgoAddress)
   )
     throw new Error('Bitcoin swap share does not match the active Algorand identity and network.');

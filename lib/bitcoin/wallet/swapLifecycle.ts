@@ -9,7 +9,7 @@ import {
 } from 'leakswap-utils/dist/secp256k1.js';
 import { Transaction as BitcoinTransaction } from '@scure/btc-signer';
 import { getNetworkSettings } from '../../network/networkStore';
-import { verifyAlgorandGenesis } from '../../network/chainIdentity';
+import { connectVerifiedAlgod } from '../../algorand/verifiedAlgod';
 import { assertConnectionAccounts } from '../../provider/connectionApproval';
 import { swapOrigin } from '../../provider/swapOrigin';
 import { bytesToBase64, base64ToBytes } from '../../provider/base64';
@@ -128,16 +128,11 @@ async function context(params: BitcoinLifecycleParams, secret: string, origin: s
     (['ready', 'refund', 'punish'].includes(params.action) && role !== 'ali')
   )
     throw new Error('The active wallet is not the agreed party for this Bitcoin operation.');
-  const settings = await getNetworkSettings();
-  const endpoint = settings.algorand.algod;
-  const algod = new algosdk.Algodv2(endpoint.token, endpoint.server, endpoint.port);
-  const suggested = await algod.getTransactionParams().do(undefined, options());
-  verifyAlgorandGenesis(settings.algorand.network, suggested.genesisID ?? '', endpoint.server);
-  if (
-    !suggested.genesisHash ||
-    bytesToBase64(suggested.genesisHash) !== agreement.offer.payload.algoGenesisHash
-  )
-    throw new Error('Algorand node does not match the Bitcoin swap agreement.');
+  const { settings, algod, suggested } = await connectVerifiedAlgod({
+    ...options(),
+    expectedGenesisHash: agreement.offer.payload.algoGenesisHash,
+    mismatch: 'Algorand node does not match the Bitcoin swap agreement.',
+  });
   const deposit = bitcoinSwapDeposit(agreement);
   const backend = await getBitcoinBackend(deposit.network.network);
   const endpointBtc =

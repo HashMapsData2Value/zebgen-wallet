@@ -3,6 +3,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
+import { withVerifiedAlgod } from './helpers/verifiedAlgod.mjs';
 import algosdk from 'algosdk';
 import { recoverSettlementScalar } from '../lib/wallet/settlementRecovery.ts';
 import { recoverCombinedWallet } from '../lib/wallet/combinedRecovery.ts';
@@ -200,10 +201,10 @@ function fixture(role = 'ali', ownRefund = false, contract = 'algo') {
     ).outputText,
     {
       exports: api,
-      require: (name) => {
+      require: withVerifiedAlgod((name) => {
         if (!(name in modules)) throw new Error(name);
         return modules[name];
-      },
+      }),
       console,
       Map,
       navigator: { locks: { request: async (_name, action) => action() } },

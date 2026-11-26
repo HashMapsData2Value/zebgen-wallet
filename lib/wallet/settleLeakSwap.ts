@@ -1,8 +1,7 @@
 import algosdk from 'algosdk';
 import { hexToBytes } from '@noble/hashes/utils.js';
 import { getNetworkSettings } from '../network/networkStore';
-import { verifyAlgorandGenesis } from '../network/chainIdentity';
-import { bytesToBase64 } from '../provider/base64';
+import { connectVerifiedAlgod } from '../algorand/verifiedAlgod';
 import { validateProviderRequest } from '../provider/fundingValidation';
 import { assertConnectionAccounts } from '../provider/connectionApproval';
 import { deriveActiveSeedAlgoAddressAtIndex, signRawTransactions } from './algoWallet';
@@ -93,17 +92,12 @@ export async function settleLeakSwap(
       }
     };
     await assertActive();
-    const suggestedParams = await algod.getTransactionParams().do();
-    verifyAlgorandGenesis(
-      settings.algorand.network,
-      suggestedParams.genesisID ?? '',
-      endpoint.server,
-    );
-    if (
-      !suggestedParams.genesisHash ||
-      bytesToBase64(suggestedParams.genesisHash) !== offer.algoGenesisHash
-    )
-      throw new Error('Settlement network does not match the agreement.');
+    const { suggested: suggestedParams } = await connectVerifiedAlgod({
+      settings,
+      algod,
+      expectedGenesisHash: offer.algoGenesisHash,
+      mismatch: 'Settlement network does not match the agreement.',
+    });
     const app = await algod.getApplicationByID(appId).do();
     const ready = app.params?.globalState?.find(
       (entry) => new TextDecoder().decode(entry.key) === 'aliReady',

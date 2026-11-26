@@ -6,6 +6,7 @@ import ts from 'typescript';
 import algosdk from 'algosdk';
 import { verifiedSwapSettlement } from '../lib/wallet/swapSettlement.ts';
 import { validateProviderRequest } from '../lib/provider/fundingValidation.ts';
+import { withVerifiedAlgod } from './helpers/verifiedAlgod.mjs';
 
 test('provider accepts boolean inspection mode and rejects invalid flags or unknown fields', () => {
   for (const inspectOnly of [true, false]) {
@@ -109,7 +110,7 @@ function fixture({ offline = false, missing = false, mismatch = false, cached = 
     Buffer,
     Uint8Array,
     navigator: { locks: { request: async (_key, action) => action() } },
-    require: (name) => {
+    require: withVerifiedAlgod((name) => {
       if (name === 'algosdk') return { ...algosdk, Algodv2, Indexer };
       if (name === 'wxt/browser') return { browser: { storage: { local: {} } } };
       if (name.endsWith('/networkStore'))
@@ -145,7 +146,7 @@ function fixture({ offline = false, missing = false, mismatch = false, cached = 
       if (name.endsWith('/settlementRecovery')) return { recoverSettlementScalar: failRecovery };
       if (name.endsWith('/swapSettlement')) return { verifiedSwapSettlement };
       throw new Error(`Unexpected dependency: ${name}`);
-    },
+    }),
   });
   return {
     inspect: () => api.recoverLeakSwap({ appId: '42', inspectOnly: true }, 'test-secret'),

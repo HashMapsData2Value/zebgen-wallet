@@ -1,8 +1,6 @@
 import algosdk from 'algosdk';
 import { bytesToHex } from '@noble/hashes/utils.js';
-import { getNetworkSettings } from '../network/networkStore';
-import { verifyAlgorandGenesis } from '../network/chainIdentity';
-import { bytesToBase64 } from '../provider/base64';
+import { connectVerifiedAlgod } from '../algorand/verifiedAlgod';
 import { validateProviderRequest } from '../provider/fundingValidation';
 import type { ZebgenDepositLeakSwapMoneroParams } from '../provider/types';
 import { deriveActiveSeedAlgoAddressAtIndex } from './algoWallet';
@@ -31,12 +29,9 @@ export async function resolveLeakSwapDeposit(
   const { algoAddress } = await deriveActiveSeedAlgoAddressAtIndex(secret, 0);
   if (algoAddress !== xin.xinAlgoAddress)
     throw new Error('Only Xin may fund this accepted agreement.');
-  const settings = await getNetworkSettings();
-  const endpoint = settings.algorand.algod;
-  const algod = new algosdk.Algodv2(endpoint.token, endpoint.server, endpoint.port);
-  const network = await algod.getTransactionParams().do();
-  verifyAlgorandGenesis(settings.algorand.network, network.genesisID ?? '', endpoint.server);
-  if (!network.genesisHash) throw new Error('Algod did not return its genesis hash.');
+  const { settings, algod, genesisHash } = await connectVerifiedAlgod({
+    mismatch: 'Algod did not return its genesis hash.',
+  });
   const app = await algod.getApplicationByID(BigInt(params.appId)).do();
   if (!app.params) throw new Error('Swap application is unavailable.');
   assertAgreementPrograms(app.params.approvalProgram, app.params.clearStateProgram, agreement);
@@ -49,7 +44,7 @@ export async function resolveLeakSwapDeposit(
   };
   assertAgreementState(agreement, {
     deadlineUnit: 'round',
-    genesisHash: bytesToBase64(network.genesisHash),
+    genesisHash,
     moneroNetwork: settings.monero.network,
     aliAddress: algosdk.encodeAddress(value('aliAlgoAddr').bytes),
     xinAddress: algosdk.encodeAddress(value('xinAlgoAddr').bytes),
@@ -121,7 +116,7 @@ export async function resolveLeakSwapDeposit(
     binding: {
       agreementDigest: params.agreementDigest,
       appId: params.appId,
-      genesisHash: bytesToBase64(network.genesisHash),
+      genesisHash,
       moneroNetwork: settings.monero.network,
     },
     recipient: combined.combinedAddress,

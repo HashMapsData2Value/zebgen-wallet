@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
+import { withVerifiedAlgod } from './helpers/verifiedAlgod.mjs';
 import algosdk from 'algosdk';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import { ed25519 } from '@noble/curves/ed25519.js';
@@ -221,10 +222,10 @@ try {
       Date,
       console,
       navigator: { locks: { request: async (_key, action) => action() } },
-      require: (name) => {
+      require: withVerifiedAlgod((name) => {
         if (!(name in modules)) throw new Error(name);
         return modules[name];
-      },
+      }),
     });
     const result = await api.settleLeakSwap(
       { agreementDigest: 'ab'.repeat(32), appId: appId.toString(), action },

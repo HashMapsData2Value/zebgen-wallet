@@ -8,6 +8,7 @@ import * as timingPolicy from '../lib/wallet/swapTimingPolicy.ts';
 import { walletRestoreHeight } from '../lib/monero/scanHeight.ts';
 import * as transactions from '../lib/wallet/swapAgreementTransactions.ts';
 import * as bitcoinRequests from '../lib/bitcoin/provider/requests.ts';
+import { withVerifiedAlgod } from './helpers/verifiedAlgod.mjs';
 
 function load(path, dependencies = {}, globals = {}) {
   const api = {};
@@ -23,12 +24,15 @@ function load(path, dependencies = {}, globals = {}) {
     TextDecoder,
     console: { error() {} },
     ...globals,
-    require: (name) => {
-      if (name in dependencies) return dependencies[name];
-      if (name === 'lucide-react') return { LoaderCircle: () => null };
-      if (name.endsWith('.css')) return {};
-      throw new Error(`Unexpected dependency ${name}`);
-    },
+    require: withVerifiedAlgod(
+      (name) => {
+        if (name in dependencies) return dependencies[name];
+        if (name === 'lucide-react') return { LoaderCircle: () => null };
+        if (name.endsWith('.css')) return {};
+        throw new Error(`Unexpected dependency ${name}`);
+      },
+      { esModuleInterop: false },
+    ),
   });
   return api;
 }

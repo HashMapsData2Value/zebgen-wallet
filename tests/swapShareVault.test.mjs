@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 import { test } from 'node:test';
 import ts from 'typescript';
+import { withVerifiedAlgod } from './helpers/verifiedAlgod.mjs';
 import algosdk from 'algosdk';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import * as seedVault from '../lib/wallet/seedVault.ts';
@@ -31,8 +32,10 @@ function load(name, modules = {}, globals = {}) {
   const api = {};
   runInNewContext(compiled, {
     exports: api,
-    require: (name) =>
-      modules[name] ?? (name === '../provider/swapOrigin.ts' ? swapOrigins : require(name)),
+    require: withVerifiedAlgod(
+      (name) =>
+        modules[name] ?? (name === '../provider/swapOrigin.ts' ? swapOrigins : require(name)),
+    ),
     crypto,
     Uint8Array,
     Uint32Array,

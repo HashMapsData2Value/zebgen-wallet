@@ -1,7 +1,6 @@
 import algosdk from 'algosdk';
 import { browser } from 'wxt/browser';
-import { getNetworkSettings } from '../network/networkStore';
-import { verifyAlgorandGenesis } from '../network/chainIdentity';
+import { connectVerifiedAlgod } from '../algorand/verifiedAlgod';
 import { base64ToBytes, bytesToBase64 } from '../provider/base64';
 import { deriveActiveSeedAlgoAddressAtIndex } from './algoWallet';
 import {
@@ -38,17 +37,14 @@ export async function recoverLeakSwap(
   params: RecoverLeakSwapParams,
   secret: string,
 ): Promise<RecoverLeakSwapResult> {
-  const settings = await getNetworkSettings();
-  const endpoint = settings.algorand.algod;
-  const algod = new algosdk.Algodv2(endpoint.token, endpoint.server, endpoint.port);
-  const chain = await algod.getTransactionParams().do();
-  verifyAlgorandGenesis(settings.algorand.network, chain.genesisID ?? '', endpoint.server);
-  if (!chain.genesisHash) throw new Error('Unable to verify Algorand genesis.');
+  const { settings, algod, genesisHash } = await connectVerifiedAlgod({
+    mismatch: 'Unable to verify Algorand genesis.',
+  });
   const { algoAddress } = await deriveActiveSeedAlgoAddressAtIndex(secret, 0);
   const records = (await listSwapRecords(browser.storage.local, secret)).filter(
     (record) =>
       record.appId === params.appId &&
-      record.genesisHash === bytesToBase64(chain.genesisHash!) &&
+      record.genesisHash === genesisHash &&
       record.algoAddress === algoAddress &&
       record.context.network === settings.monero.network,
   );

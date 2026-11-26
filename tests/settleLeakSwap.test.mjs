@@ -3,6 +3,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
+import { withVerifiedAlgod } from './helpers/verifiedAlgod.mjs';
 import algosdk from 'algosdk';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import { leakySign } from '../lib/wallet/leakySign.ts';
@@ -279,10 +280,10 @@ function fixture(action = 'claim', legacyDeadlines = false, asa = false) {
     Date: TestDate,
     console: { error: (...args) => errors.push(args) },
     navigator: { locks: { request: async (_name, action) => action() } },
-    require: (name) => {
+    require: withVerifiedAlgod((name) => {
       if (!(name in dependencies)) throw new Error(name);
       return dependencies[name];
-    },
+    }),
   });
   return {
     state,
