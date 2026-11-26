@@ -7,6 +7,7 @@ import ts from 'typescript';
 import algosdk from 'algosdk';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import { assembleTeal } from '../lib/wallet/tealAssembler.ts';
+import * as sponsorLogicSig from '../lib/swap/sponsorLogicSig.ts';
 
 const artifactPath = '../contracts/';
 const moduleUrl = new URL('../lib/wallet/swapAgreementArtifact.ts', import.meta.url);
@@ -28,6 +29,7 @@ const api = {};
 const modules = {
   algosdk,
   './tealAssembler': { assembleTeal },
+  '../swap/sponsorLogicSig': sponsorLogicSig,
   '@noble/hashes/utils.js': { bytesToHex },
   [`${artifactPath}LeakSwap.arc56.json`]: canonical,
   [`${artifactPath}AsaLeakSwap.json`]: asaCanonical,

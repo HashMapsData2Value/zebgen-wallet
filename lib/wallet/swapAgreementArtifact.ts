@@ -6,6 +6,7 @@ import sponsorTemplate from '../contracts/FeeSponsorLSig.teal?raw';
 import type { SwapAgreement } from 'leakswap-utils/dist/swapAgreement.js';
 import { bytesToBase64 } from '../provider/base64';
 import { assembleTeal } from './tealAssembler';
+import { sponsorFromParts } from '../swap/sponsorLogicSig';
 
 export function assertAgreementPrograms(
   approval: Uint8Array,
@@ -27,29 +28,14 @@ export function agreementSponsorLogicSig(
   appId: bigint,
   agreement: SwapAgreement,
 ): algosdk.LogicSigAccount {
-  if ('contract' in agreement.offer.payload && agreement.offer.payload.contract === 'asa') {
-    if (appId <= 0n || appId > 0xffffffffffffffffn) throw new Error('Invalid ASA application ID.');
-    const encoded: number[] = [];
-    let remaining = appId;
-    do {
-      const byte = Number(remaining & 127n);
-      remaining >>= 7n;
-      encoded.push(byte | (remaining > 0n ? 128 : 0));
-    } while (remaining > 0n);
-    const parts = asaArtifact.sponsor.parts.map((part) =>
-      (part.match(/../g) ?? []).map((byte) => parseInt(byte, 16)),
+  if ('contract' in agreement.offer.payload && agreement.offer.payload.contract === 'asa')
+    return sponsorFromParts(
+      asaArtifact.sponsor.parts,
+      appId,
+      agreement.offer.payload.aliAlgoAddress,
+      agreement.acceptance.payload.xinAlgoAddress,
+      'Invalid ASA application ID.',
     );
-    const program = Uint8Array.from([
-      ...parts[0],
-      ...encoded,
-      ...parts[1],
-      ...algosdk.decodeAddress(agreement.offer.payload.aliAlgoAddress).publicKey,
-      ...parts[2],
-      ...algosdk.decodeAddress(agreement.acceptance.payload.xinAlgoAddress).publicKey,
-      ...parts[3],
-    ]);
-    return new algosdk.LogicSigAccount(program);
-  }
   const values: Record<string, string> = {
     TMPL_APP_ID: appId.toString(),
     TMPL_ALI_ADDR: `0x${bytesToHex(algosdk.decodeAddress(agreement.offer.payload.aliAlgoAddress).publicKey)}`,

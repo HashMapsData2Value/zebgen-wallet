@@ -4,6 +4,7 @@ import ts from 'typescript';
 import algosdk from 'algosdk';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import { assembleTeal } from '../../lib/wallet/tealAssembler.ts';
+import * as sponsorLogicSig from '../../lib/swap/sponsorLogicSig.ts';
 
 const moduleUrl = new URL('../../lib/wallet/swapAgreementArtifact.ts', import.meta.url);
 export const canonical = JSON.parse(
@@ -20,6 +21,7 @@ const modules = {
   algosdk,
   '@noble/hashes/utils.js': { bytesToHex },
   './tealAssembler': { assembleTeal },
+  '../swap/sponsorLogicSig': sponsorLogicSig,
   '../contracts/LeakSwap.arc56.json': canonical,
   '../contracts/AsaLeakSwap.json': asaCanonical,
   '../contracts/FeeSponsorLSig.teal?raw': template,

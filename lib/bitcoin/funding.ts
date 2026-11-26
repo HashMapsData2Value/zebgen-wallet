@@ -6,6 +6,7 @@ import {
   type BitcoinSwapAgreement,
 } from 'leakswap-utils/dist/bitcoinSwapHandshake.js';
 import { bitcoinContractArtifact } from './deployment.ts';
+import { sponsorFromParts } from '../swap/sponsorLogicSig.ts';
 import { bytesToBase64, base64ToBytes } from '../provider/base64.ts';
 
 export type BitcoinFundingPhase = 'initialize' | 'fund';
@@ -80,29 +81,12 @@ export function bitcoinSwapSponsor(
   appId: bigint,
   agreement: BitcoinSwapAgreement,
 ): algosdk.LogicSigAccount {
-  if (appId <= 0n || appId > 0xffffffffffffffffn)
-    throw new Error('Invalid Bitcoin escrow application ID.');
-  const encoded: number[] = [];
-  let remaining = appId;
-  do {
-    const byte = Number(remaining & 127n);
-    remaining >>= 7n;
-    encoded.push(byte | (remaining ? 128 : 0));
-  } while (remaining);
-  const artifact = bitcoinContractArtifact(agreement.offer.payload.escrow.contract);
-  const parts = artifact.sponsor.parts.map((part) =>
-    (part.match(/../g) ?? []).map((byte) => parseInt(byte, 16)),
-  );
-  return new algosdk.LogicSigAccount(
-    Uint8Array.from([
-      ...parts[0],
-      ...encoded,
-      ...parts[1],
-      ...algosdk.decodeAddress(agreement.offer.payload.aliAlgoAddress).publicKey,
-      ...parts[2],
-      ...algosdk.decodeAddress(agreement.acceptance.payload.xinAlgoAddress).publicKey,
-      ...parts[3],
-    ]),
+  return sponsorFromParts(
+    bitcoinContractArtifact(agreement.offer.payload.escrow.contract).sponsor.parts,
+    appId,
+    agreement.offer.payload.aliAlgoAddress,
+    agreement.acceptance.payload.xinAlgoAddress,
+    'Invalid Bitcoin escrow application ID.',
   );
 }
 
