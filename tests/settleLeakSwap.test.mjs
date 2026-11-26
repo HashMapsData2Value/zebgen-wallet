@@ -5,6 +5,7 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { withVerifiedAlgod } from './helpers/verifiedAlgod.mjs';
 import algosdk from 'algosdk';
+import * as contractActions from '../lib/swap/contractActions.ts';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import { leakySign } from '../lib/wallet/leakySign.ts';
 import {
@@ -250,6 +251,7 @@ function fixture(action = 'claim', legacyDeadlines = false, asa = false) {
       },
     },
     './swapAgreementArtifact': { agreementSponsorLogicSig: () => sponsor },
+    '../swap/contractActions': contractActions,
     './swapAgreementTransactions': {
       assertSafeSigningRequest,
       checkAgreementTransaction,

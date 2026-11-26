@@ -4,6 +4,7 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { withVerifiedAlgod } from './helpers/verifiedAlgod.mjs';
 import algosdk from 'algosdk';
+import * as contractActions from '../lib/swap/contractActions.ts';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { assembleTeal } from '../lib/wallet/tealAssembler.ts';
@@ -211,6 +212,7 @@ try {
         },
       },
       './swapAgreementArtifact': { agreementSponsorLogicSig: () => sponsor },
+      '../swap/contractActions': contractActions,
       './swapAgreementTransactions': { assertSafeSigningRequest, checkAgreementTransaction },
       './leakySign': { leakySign },
     };

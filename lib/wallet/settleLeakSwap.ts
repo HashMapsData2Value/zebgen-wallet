@@ -9,6 +9,7 @@ import { resolveSwapWalletId } from './swapHandshakeVault';
 import { unlockMoneroWallet } from './moneroVault';
 import { verifyAgreementApplication, journalSignedAlgorandTransactions } from './swapRecordVault';
 import { agreementSponsorLogicSig } from './swapAgreementArtifact';
+import { buildContractActionGroup, SWAP_TREASURY } from '../swap/contractActions';
 import {
   assertSafeSigningRequest,
   checkAgreementTransaction,
@@ -28,8 +29,6 @@ export interface SettleLeakSwapResult {
   txId: string;
   confirmedRound: string;
 }
-
-const TREASURY = 'KMRBWAK47LNYSDWH2FW3Q7BLZFXKHXURZG3SVUONHBHG5MPBNB2PIZKZBA';
 
 function nodeRejectionDetail(error: unknown): string {
   const message =
@@ -161,56 +160,25 @@ export async function settleLeakSwap(
     const material = await unlockMoneroWallet(secret, settings.monero.networkType, walletId);
     if (!material || material.publicSpendKey !== publicSpendKey)
       throw new Error('Swap spend key does not match the agreement.');
-    const buildGroup = (signature: Uint8Array) => {
-      const composer = new algosdk.AtomicTransactionComposer();
-      const sponsorPayment = algosdk.makePaymentTxnWithSuggestedParamsFromObject({
-        sender: sponsor.address(),
-        receiver: sender,
-        amount: 0n,
-        closeRemainderTo: sender,
-        suggestedParams: { ...suggestedParams, flatFee: true, fee: 0n },
-      });
-      if ('asset' in offer) {
-        composer.addTransaction({ txn: sponsorPayment, signer: async () => [] });
-        if (needsOptIn)
-          composer.addTransaction({
-            txn: algosdk.makeAssetTransferTxnWithSuggestedParamsFromObject({
-              sender,
-              receiver: sender,
-              amount: 0n,
-              assetIndex: BigInt(offer.asset.id),
-              suggestedParams: { ...suggestedParams, flatFee: true, fee: 0n },
-            }),
-            signer: async () => [],
-          });
-      }
-      composer.addMethodCall({
-        appID: appId,
+    const buildGroup = (signature: Uint8Array) =>
+      buildContractActionGroup({
+        appId,
+        action: claim ? 'claim' : 'refund',
         sender,
-        onComplete: algosdk.OnApplicationComplete.DeleteApplicationOC,
-        method: algosdk.ABIMethod.fromSignature(
-          asa
-            ? claim
-              ? 'leakyClaim(byte[])void'
-              : 'leakyRefund(byte[])void'
-            : claim
-              ? 'leakyClaim(byte[],pay)void'
-              : 'leakyRefund(byte[],pay)void',
-        ),
-        methodArgs: asa
-          ? [signature]
-          : [signature, { txn: sponsorPayment, signer: async () => [] }],
+        sponsor,
+        suggested: suggestedParams,
+        fee,
+        asset: 'asset' in offer ? BigInt(offer.asset.id) : undefined,
+        recipientOptIn: needsOptIn,
+        signature,
         appAccounts: asa
-          ? [...new Set([TREASURY, offer.aliAlgoAddress])].filter((address) => address !== sender)
+          ? [...new Set([SWAP_TREASURY, offer.aliAlgoAddress])].filter(
+              (address) => address !== sender,
+            )
           : claim
-            ? [TREASURY]
+            ? [SWAP_TREASURY]
             : undefined,
-        appForeignAssets: 'asset' in offer ? [BigInt(offer.asset.id)] : undefined,
-        suggestedParams: { ...suggestedParams, flatFee: true, fee },
-        signer: async () => [],
       });
-      return composer.buildGroup().map((entry) => entry.txn);
-    };
     const preview = buildGroup(new Uint8Array(64));
     const ownedIndexes = preview.slice(1).map((_, index) => index + 1);
     assertSafeSigningRequest(preview, ownedIndexes, agreement);

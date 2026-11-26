@@ -1,3 +1,8 @@
+import {
+  buildContractActionGroup,
+  contractActionMethod,
+  SWAP_TREASURY,
+} from '../swap/contractActions.ts';
 import { p2wpkh, p2pkh, Transaction as BitcoinTransaction } from '@scure/btc-signer';
 import algosdk from 'algosdk';
 import { ed25519 } from '@noble/curves/ed25519.js';
@@ -122,20 +127,9 @@ export function bitcoinContractMethod(
   agreement: BitcoinSwapAgreement,
   action: BitcoinContractAction,
 ) {
-  return algosdk.ABIMethod.fromSignature(
-    action === 'ready'
-      ? 'setReady(pay)void'
-      : agreement.offer.payload.escrow.contract === 'asa-secp256k1'
-        ? {
-            claim: 'leakyClaim(byte[])void',
-            refund: 'leakyRefund(byte[])void',
-            punish: 'punishRefund()void',
-          }[action]
-        : {
-            claim: 'leakyClaim(byte[],pay)void',
-            refund: 'leakyRefund(byte[],pay)void',
-            punish: 'punishRefund(pay)void',
-          }[action],
+  return contractActionMethod(
+    action,
+    action !== 'ready' && agreement.offer.payload.escrow.contract === 'asa-secp256k1',
   );
 }
 
@@ -231,63 +225,22 @@ export function buildBitcoinContractAction(
       : signature !== undefined
   )
     throw new Error('Bitcoin settlement signature does not match the agreed party or action.');
-  const sender =
-    action === 'claim' ? agreement.acceptance.payload.xinAlgoAddress : offer.aliAlgoAddress;
-  const sponsor = bitcoinSwapSponsor(appId, agreement);
-  const payment = algosdk.makePaymentTxnWithSuggestedParamsFromObject({
-    sender: sponsor.address(),
-    receiver: sender,
-    amount: action === 'ready' ? 100_000n + 2n * BigInt(suggested.minFee) : 0n,
-    ...(action === 'ready' ? {} : { closeRemainderTo: sender }),
-    suggestedParams: { ...suggested, firstValid, lastValid, flatFee: true, fee: 0n },
-  });
-  const composer = new algosdk.AtomicTransactionComposer();
-  const asaTerminal = offer.escrow.contract === 'asa-secp256k1' && action !== 'ready';
-  if (asaTerminal) {
-    composer.addTransaction({
-      txn: payment,
-      signer: algosdk.makeLogicSigAccountTransactionSigner(sponsor),
-    });
-    if (recipientOptIn && offer.escrow.contract === 'asa-secp256k1')
-      composer.addTransaction({
-        txn: algosdk.makeAssetTransferTxnWithSuggestedParamsFromObject({
-          sender,
-          receiver: sender,
-          amount: 0n,
-          assetIndex: BigInt(offer.escrow.asset.id),
-          suggestedParams: { ...suggested, firstValid, lastValid, flatFee: true, fee: 0n },
-        }),
-        signer: algosdk.makeEmptyTransactionSigner(),
-      });
-  }
-  composer.addMethodCall({
-    appID: appId,
-    sender,
-    signer: async () => [],
-    method: bitcoinContractMethod(agreement, action),
-    methodArgs: [
-      ...(signature ? [signature] : []),
-      ...(asaTerminal
-        ? []
-        : [{ txn: payment, signer: algosdk.makeLogicSigAccountTransactionSigner(sponsor) }]),
-    ],
-    onComplete:
-      action === 'ready'
-        ? algosdk.OnApplicationComplete.NoOpOC
-        : algosdk.OnApplicationComplete.DeleteApplicationOC,
+  return buildContractActionGroup({
+    appId,
+    action,
+    sender: action === 'claim' ? agreement.acceptance.payload.xinAlgoAddress : offer.aliAlgoAddress,
+    sponsor: bitcoinSwapSponsor(appId, agreement),
+    suggested: { ...suggested, firstValid, lastValid },
+    fee,
+    asset: offer.escrow.contract === 'asa-secp256k1' ? BigInt(offer.escrow.asset.id) : undefined,
+    recipientOptIn,
+    signature,
     appAccounts:
       action === 'ready'
         ? undefined
-        : [
-            offer.aliAlgoAddress,
-            agreement.acceptance.payload.xinAlgoAddress,
-            'KMRBWAK47LNYSDWH2FW3Q7BLZFXKHXURZG3SVUONHBHG5MPBNB2PIZKZBA',
-          ],
-    appForeignAssets:
-      offer.escrow.contract === 'asa-secp256k1' ? [BigInt(offer.escrow.asset.id)] : undefined,
-    suggestedParams: { ...suggested, firstValid, lastValid, flatFee: true, fee },
+        : [offer.aliAlgoAddress, agreement.acceptance.payload.xinAlgoAddress, SWAP_TREASURY],
+    readyAmount: 100_000n + 2n * BigInt(suggested.minFee),
   });
-  return composer.buildGroup().map((entry) => entry.txn);
 }
 
 export function verifyBitcoinSettlement(
