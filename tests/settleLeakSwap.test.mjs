@@ -24,14 +24,15 @@ import {
 
 test('settlement accepts only the authenticated identity and action, not page-selected transaction fields', () => {
   const params = { agreementDigest: 'ab'.repeat(32), appId: '42', action: 'claim' };
-  validateProviderRequest('settleLeakSwap', params);
+  for (const action of ['ready', 'claim', 'refund', 'punish'])
+    validateProviderRequest('settleLeakSwap', { ...params, action });
   for (const invalid of [
     null,
     [],
     {},
     { ...params, signatureHex: '00' },
     { ...params, receiver: 'attacker' },
-    { ...params, action: 'punish' },
+    { ...params, action: 'recover' },
     { ...params, agreementDigest: '' },
     { ...params, appId: '0' },
     { ...params, appId: '01' },
@@ -70,6 +71,7 @@ function fixture(action = 'claim', legacyDeadlines = false, asa = false) {
     submitError: false,
     journalError: false,
     cancelAfterSimulation: false,
+    matureAtomic: '1000000000000',
   };
   const controller = new AbortController();
   let clock = now * 1000;
@@ -86,8 +88,11 @@ function fixture(action = 'claim', legacyDeadlines = false, asa = false) {
       payload: {
         deadlineUnit: 'round',
         createdRound: 100,
-        aliAlgoAddress: action === 'refund' ? party.addr.toString() : other.addr.toString(),
+        aliAlgoAddress: action === 'claim' ? other.addr.toString() : party.addr.toString(),
         aliPublicSpendKey: publicKey,
+        aliPrivateViewKey: '03'.repeat(32),
+        xmrAmount: '1000000000000',
+        moneroRestoreHeight: 7,
         algoGenesisHash: Buffer.from(genesisHash).toString('base64'),
         algoAmount: '5000000',
       },
@@ -96,6 +101,7 @@ function fixture(action = 'claim', legacyDeadlines = false, asa = false) {
       payload: {
         xinAlgoAddress: action === 'claim' ? party.addr.toString() : other.addr.toString(),
         xinPublicSpendKey: publicKey,
+        xinPrivateViewKey: '04'.repeat(32),
       },
     },
   };
@@ -189,7 +195,7 @@ function fixture(action = 'claim', legacyDeadlines = false, asa = false) {
     sendRawTransaction: (blobs) => ({
       do: async () => {
         calls.push('broadcast');
-        assert.equal(blobs.length, asa && !state.recipientOptedIn ? 3 : 2);
+        assert.equal(blobs.length, group.length);
         if (state.submitError) throw new Error('lost response');
       },
     }),
@@ -228,10 +234,33 @@ function fixture(action = 'claim', legacyDeadlines = false, asa = false) {
     },
     './swapHandshakeVault': { resolveSwapWalletId: async () => -1 },
     './moneroVault': {
-      unlockMoneroWallet: async () => ({
-        publicSpendKey: state.wrongKey ? 'bad' : publicKey,
-        privateSpendKey: '01' + '00'.repeat(31),
+      unlockMoneroWallet: async () => {
+        calls.push('unlock');
+        return {
+          publicSpendKey: state.wrongKey ? 'bad' : publicKey,
+          privateSpendKey: '01' + '00'.repeat(31),
+        };
+      },
+    },
+    './moneroWallet': {
+      combinePrivateSpendKeys: (a, b) => `${a}+${b}`,
+      computeCombinedAddressWithPrivateAndPublic: (...keys) => ({
+        combinedPublicSpendKey: `combined:${keys.join(',')}`,
       }),
+    },
+    '../monero/moneroDaemon': {
+      scanMoneroFunding: async (config, publicSpendKey, viewKey, height, control) => {
+        calls.push('scan');
+        assert.equal(config, settings.monero);
+        assert.equal(
+          publicSpendKey,
+          `combined:${'01' + '00'.repeat(31)},${'03'.repeat(32)},${'04'.repeat(32)},${publicKey},stagenet`,
+        );
+        assert.equal(viewKey, `${'03'.repeat(32)}+${'04'.repeat(32)}`);
+        assert.equal(height, 7);
+        assert.equal(control.signal, controller.signal);
+        return { matureAtomic: state.matureAtomic };
+      },
     },
     './swapRecordVault': {
       verifyAgreementApplication: async () => {
@@ -297,7 +326,7 @@ function fixture(action = 'claim', legacyDeadlines = false, asa = false) {
         { agreementDigest: 'ab'.repeat(32), appId: '42', action },
         'secret',
         'https://app.leakswap.com',
-        controller.signal,
+        { signal: controller.signal },
       ),
   };
 }
@@ -468,6 +497,7 @@ for (const action of ['claim', 'refund'])
     assert.equal(result.confirmedRound, '2');
     assert.deepEqual(current.calls, [
       'verify',
+      'unlock',
       'leaky-sign',
       'journal',
       'simulate',
@@ -788,4 +818,138 @@ test('legacy refund is rejected before simulation', async () => {
   assert.equal(current.calls.includes('simulate'), false);
   assert.equal(current.calls.includes('algo-sign'), false);
   assert.equal(current.calls.includes('broadcast'), false);
+});
+
+const selector = (signature) =>
+  bytesToHex(algosdk.ABIMethod.fromSignature(signature).getSelector());
+
+for (const asa of [false, true])
+  test(`${asa ? 'ASA' : 'native'} Ready verifies mature Monero funding and pays the exact sponsor reserve`, async () => {
+    const current = fixture('ready', false, asa);
+    current.state.ready = 0n;
+    const result = await current.run();
+    assert.deepEqual(current.calls, [
+      'verify',
+      'unlock',
+      'scan',
+      'journal',
+      'simulate',
+      'algo-sign',
+      'broadcast',
+      'confirm',
+    ]);
+    const [payment, call] = current.group();
+    assert.equal(current.group().length, 2);
+    assert.ok(payment.lsig);
+    assert.equal(payment.txn.fee, 0n);
+    assert.equal(payment.txn.payment.amount, 102000n);
+    assert.equal(payment.txn.payment.closeRemainderTo, undefined);
+    assert.equal(payment.txn.payment.receiver.toString(), call.txn.sender.toString());
+    assert.equal(call.txn.fee, 2000n);
+    assert.equal(call.txn.applicationCall.onComplete, algosdk.OnApplicationComplete.NoOpOC);
+    assert.equal(bytesToHex(call.txn.applicationCall.appArgs[0]), selector('setReady(pay)void'));
+    assert.equal(call.txn.applicationCall.appArgs.length, 1);
+    assert.deepEqual(call.txn.applicationCall.accounts, []);
+    assert.deepEqual(Array.from(call.txn.applicationCall.foreignAssets), asa ? [10458941n] : []);
+    assert.equal(result.txId, call.txn.txID());
+  });
+
+for (const [name, change, pattern] of [
+  ['already ready', { ready: 1n }, /readiness or deadline/],
+  ['after t0', { round: 103601 }, /deadline passed/],
+  ['partial Monero funding', { matureAtomic: '999999999999' }, /below the authenticated amount/],
+  ['escrow shortfall', { balance: 4999999n }, /./],
+  ['wrong Monero share', { wrongKey: true }, /does not match the agreement/],
+  ['non-Ali wallet', { wrongParty: true }, /agreed settlement party/],
+  ['sponsor below reserve', { sponsorBalance: 201999n }, /underfunded by 1 microALGO/],
+])
+  test(`Ready rejects ${name} before signing anything`, async () => {
+    const current = fixture('ready');
+    Object.assign(current.state, { ready: 0n, ...change });
+    await assert.rejects(current.run(), pattern);
+    for (const call of ['leaky-sign', 'journal', 'simulate', 'algo-sign', 'broadcast'])
+      assert.equal(current.calls.includes(call), false);
+  });
+
+test('Ready rechecks t0 after the Monero scan', async () => {
+  const current = fixture('ready');
+  current.state.ready = 0n;
+  current.state.matureAtomic = '1000000000000';
+  const scan = current.calls.push.bind(current.calls);
+  current.calls.push = (call) => {
+    if (call === 'scan') current.state.round = current.state.t0 + 1;
+    return scan(call);
+  };
+  await assert.rejects(current.run(), /deadline passed during approval\.$/);
+  assert.equal(current.calls.includes('algo-sign'), false);
+});
+
+for (const [asa, optedIn] of [
+  [false, true],
+  [true, true],
+  [true, false],
+])
+  test(`${asa ? 'ASA' : 'native'} punish refund${asa ? ` (opt-in=${optedIn})` : ''} never unlocks or discloses a swap key share`, async () => {
+    const current = fixture('punish', false, asa);
+    Object.assign(current.state, { round: current.state.t1, recipientOptedIn: optedIn });
+    const result = await current.run();
+    assert.deepEqual(current.calls, [
+      'verify',
+      'journal',
+      'simulate',
+      'algo-sign',
+      'broadcast',
+      'confirm',
+    ]);
+    const group = current.group();
+    const call = group.at(-1).txn;
+    assert.equal(group.length, asa && !optedIn ? 3 : 2);
+    assert.equal(group[0].txn.payment.amount, 0n);
+    assert.equal(group[0].txn.payment.closeRemainderTo.toString(), call.sender.toString());
+    assert.equal(call.fee, asa ? 12000n : 5000n);
+    assert.equal(
+      call.applicationCall.onComplete,
+      algosdk.OnApplicationComplete.DeleteApplicationOC,
+    );
+    assert.deepEqual(
+      call.applicationCall.appArgs.map((arg) => bytesToHex(arg)),
+      [selector(asa ? 'punishRefund()void' : 'punishRefund(pay)void')],
+    );
+    assert.deepEqual(
+      Array.from(call.applicationCall.accounts, String),
+      asa ? [contractActions.SWAP_TREASURY] : [],
+    );
+    assert.deepEqual(Array.from(call.applicationCall.foreignAssets), asa ? [10458941n] : []);
+    if (asa && !optedIn) assert.equal(group[1].txn.assetTransfer.amount, 0n);
+    assert.equal(result.txId, call.txID());
+  });
+
+for (const [position, allowed] of [
+  ['before-t1', false],
+  ['at-t1', true],
+  ['after-t1', true],
+])
+  test(`punish refund at ${position} is ${allowed ? 'allowed' : 'blocked'}`, async () => {
+    const current = fixture('punish');
+    current.state.round = {
+      'before-t1': current.state.t1 - 1,
+      'at-t1': current.state.t1,
+      'after-t1': current.state.t1 + 1,
+    }[position];
+    if (allowed) assert.equal((await current.run()).confirmedRound, '2');
+    else {
+      await assert.rejects(current.run(), /before the final deadline/);
+      assert.deepEqual(current.calls, ['verify']);
+    }
+  });
+
+test('punish refund failures never claim a key was disclosed', async () => {
+  const current = fixture('punish');
+  Object.assign(current.state, { round: current.state.t1, simulationFailure: true, balance: 1n });
+  await assert.rejects(
+    current.run(),
+    (error) => !/revealing|disclosed to the node/.test(error.message),
+  );
+  assert.equal(current.calls.includes('unlock'), false);
+  assert.equal(current.calls.includes('algo-sign'), false);
 });

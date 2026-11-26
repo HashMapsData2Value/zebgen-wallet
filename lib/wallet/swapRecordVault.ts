@@ -13,11 +13,7 @@ import {
   saveMoneroCombinedContext,
   unlockMoneroWallet,
 } from './moneroVault';
-import {
-  computeCombinedAddressWithPrivateAndPublic,
-  combinePrivateSpendKeys,
-} from './moneroWallet';
-import { scanMoneroFunding, type MoneroFundingControl } from '../monero/moneroDaemon';
+import { computeCombinedAddressWithPrivateAndPublic } from './moneroWallet';
 import { loadAcceptedSwap, resolveSwapWalletId } from './swapHandshakeVault';
 import { assertAgreementState } from 'leakswap-utils/dist/swapAgreement.js';
 import {
@@ -48,6 +44,7 @@ import {
 } from './swapAgreementUse';
 import { verifiedSwapSettlement } from './swapSettlement';
 import { assertSwapFundingTime } from './swapTimingPolicy';
+import { contractActionMethod } from '../swap/contractActions';
 import { assertRoundDeadlines } from 'leakswap-utils/dist/swapTiming.js';
 
 async function reserveUse(
@@ -201,19 +198,6 @@ export async function saveVerifiedLeakSwap(
   return { appId: params.appId };
 }
 
-const METHODS = [
-  'setReady(pay)void',
-  'leakyClaim(byte[],pay)void',
-  'leakyRefund(byte[],pay)void',
-  'punishRefund(pay)void',
-];
-const ASA_METHODS = [
-  'setReady(pay)void',
-  'leakyClaim(byte[])void',
-  'leakyRefund(byte[])void',
-  'punishRefund()void',
-];
-
 export async function verifyAgreementApplication(digest: string, appId: bigint, secret: string) {
   const agreement = await loadAcceptedSwap(digest, secret);
   const { settings, algod, genesisHash } = await chain();
@@ -255,7 +239,6 @@ export async function verifyAgreementApplication(digest: string, appId: bigint, 
 export async function validateAgreementSigning(
   params: ZebgenSignAlgorandTransactionsParams,
   secret: string,
-  control?: MoneroFundingControl,
 ): Promise<void> {
   const txns = params.txns.map((bytes) => algosdk.decodeUnsignedTransaction(base64ToBytes(bytes)));
   const records = await listSwapRecords(browser.storage.local, secret);
@@ -322,146 +305,45 @@ export async function validateAgreementSigning(
   const sponsor = agreementSponsorAddress(appId, agreement);
   const calls = txns.filter((txn) => txn.applicationCall);
   if (calls.length) {
-    const last = txns.length - 1;
     const selector = bytesToHex(calls[0].applicationCall!.appArgs[0]);
+    // Ready, claim, refund and punish are built, checked and signed only by settleLeakSwap.
     if (
-      asa &&
-      selector ===
+      !asa ||
+      selector !==
         bytesToHex(algosdk.ABIMethod.fromSignature('initializeEscrow(pay)void').getSelector())
-    ) {
-      if (
-        txns.length !== 2 ||
-        calls.length !== 1 ||
-        txns[1] !== calls[0] ||
-        calls[0].applicationCall!.appIndex !== appId ||
-        calls[0].applicationCall!.onComplete !== algosdk.OnApplicationComplete.NoOpOC ||
-        calls[0].sender.toString() !== agreement.offer.payload.aliAlgoAddress ||
-        params.indexesToSign.join(',') !== '0,1'
-      )
-        throw new Error('Unexpected ASA escrow initialization group.');
-      checkAgreementEscrowPayment(txns[0], agreement, appId);
-      assertSwapFundingTime(agreement.offer.payload, Number((await algod.status().do()).lastRound));
-      return;
-    }
-    const optIn = asa && txns.length === 3 ? txns[1].assetTransfer : undefined;
-    if (
-      (txns.length !== 2 && !(asa && txns.length === 3)) ||
-      calls.length !== 1 ||
-      txns[last] !== calls[0] ||
-      calls[0].applicationCall!.appIndex !== appId ||
-      txns[0].sender.toString() !== sponsor ||
-      !txns[0].payment ||
-      txns[0].rekeyTo ||
-      params.indexesToSign.join(',') !== (optIn ? '1,2' : last.toString())
     )
-      throw new Error('Unexpected sponsored agreement group.');
-    if (
-      'asset' in agreement.offer.payload &&
-      txns.length === 3 &&
-      (!optIn ||
-        txns[1].sender.toString() !== calls[0].sender.toString() ||
-        optIn.receiver.toString() !== calls[0].sender.toString() ||
-        optIn.amount !== 0n ||
-        optIn.assetIndex !== BigInt(agreement.offer.payload.asset.id) ||
-        txns[1].fee !== 0n)
-    )
-      throw new Error('Unexpected ASA settlement opt-in.');
-    const methods = asa ? ASA_METHODS : METHODS;
-    if (
-      !methods.some(
-        (method) => bytesToHex(algosdk.ABIMethod.fromSignature(method).getSelector()) === selector,
-      )
-    )
-      throw new Error('Unexpected agreement method.');
-    const ready =
-      selector === bytesToHex(algosdk.ABIMethod.fromSignature(methods[0]).getSelector());
-    const claim =
-      selector === bytesToHex(algosdk.ABIMethod.fromSignature(methods[1]).getSelector());
-    const leaky =
-      claim || selector === bytesToHex(algosdk.ABIMethod.fromSignature(methods[2]).getSelector());
-    if (
-      asa &&
-      (calls[0].sender.toString() !==
-        (claim
-          ? agreement.acceptance.payload.xinAlgoAddress
-          : agreement.offer.payload.aliAlgoAddress) ||
-        calls[0].applicationCall!.onComplete !==
-          (ready
-            ? algosdk.OnApplicationComplete.NoOpOC
-            : algosdk.OnApplicationComplete.DeleteApplicationOC) ||
-        (ready && txns.length !== 2) ||
-        txns[0].fee !== 0n ||
-        txns[0].payment!.receiver.toString() !== calls[0].sender.toString() ||
-        txns[0].payment!.amount !== (ready ? 102000n : 0n) ||
-        txns[0].payment!.closeRemainderTo?.toString() !==
-          (ready ? undefined : calls[0].sender.toString()))
-    )
-      throw new Error('Unexpected ASA sponsor payment.');
-    if (ready || claim) {
-      const escrow = await algod.accountInformation(algosdk.getApplicationAddress(appId)).do();
-      // Anyone can add ALGO to the escrow, and the contract pays out all of it, so only a shortfall blocks signing.
-      assertAgreementEscrowFunding(escrow, agreement);
-    }
-    if (leaky)
       throw new Error(
-        'Agreement claim and refund must use settleLeakSwap; generic signing is disabled.',
+        'Agreement contract actions must use settleLeakSwap; generic signing is disabled.',
       );
-    if (ready) {
-      const owner = agreement.offer.payload;
-      const currentRound = Number((await algod.status().do()).lastRound);
-      if (
-        !Number.isSafeInteger(currentRound) ||
-        currentRound < owner.createdRound! ||
-        currentRound > owner.t0
-      )
-        throw new Error('Readiness deadline has passed or the node round is invalid.');
-      const counterparty = agreement.acceptance.payload;
-      const walletId = await resolveSwapWalletId(digest, secret);
-      if (walletId === null) throw new Error('Original Monero wallet is unavailable.');
-      const material = await unlockMoneroWallet(secret, settings.monero.networkType, walletId);
-      if (!material || material.publicSpendKey !== owner.aliPublicSpendKey)
-        throw new Error('Only Ali may set the agreement ready.');
-      const combined = computeCombinedAddressWithPrivateAndPublic(
-        material.privateSpendKey,
-        owner.aliPrivateViewKey,
-        counterparty.xinPrivateViewKey,
-        counterparty.xinPublicSpendKey,
-        settings.monero.networkType,
-      );
-      const funding = await scanMoneroFunding(
-        settings.monero,
-        combined.combinedPublicSpendKey,
-        combinePrivateSpendKeys(owner.aliPrivateViewKey, counterparty.xinPrivateViewKey),
-        owner.moneroRestoreHeight ?? 0,
-        control,
-      );
-      if (BigInt(funding.matureAtomic) < BigInt(owner.xmrAmount))
-        throw new Error('Mature Monero funding is below the authenticated amount.');
-      const checkedRound = Number((await algod.status().do()).lastRound);
-      if (
-        !Number.isSafeInteger(checkedRound) ||
-        checkedRound < currentRound ||
-        checkedRound > owner.t0
-      )
-        throw new Error('Readiness deadline has passed or the node round is invalid.');
-    }
-  } else {
     if (
       txns.length !== 2 ||
-      (asa
-        ? !txns[0].assetTransfer || !txns[1].payment || params.indexesToSign.join(',') !== '0,1'
-        : txns.some((txn) => !txn.payment))
+      calls.length !== 1 ||
+      txns[1] !== calls[0] ||
+      calls[0].applicationCall!.appIndex !== appId ||
+      calls[0].applicationCall!.onComplete !== algosdk.OnApplicationComplete.NoOpOC ||
+      calls[0].sender.toString() !== agreement.offer.payload.aliAlgoAddress ||
+      params.indexesToSign.join(',') !== '0,1'
     )
-      throw new Error('Expected atomic escrow and sponsor funding.');
-    if (asa) checkAgreementAssetTransfer(txns[0], agreement, appId);
-    else checkAgreementEscrowPayment(txns[0], agreement, appId);
-    checkAgreementSponsorPayment(txns[1], agreement, sponsor);
-    const escrow = await algod.accountInformation(algosdk.getApplicationAddress(appId)).do();
-    if (agreementEscrowFunded(escrow, agreement))
-      throw new Error('Escrow is already funded. Check the chain before retrying.');
-    const status = await algod.status().do();
-    assertSwapFundingTime(agreement.offer.payload, Number(status.lastRound));
+      throw new Error('Unexpected ASA escrow initialization group.');
+    checkAgreementEscrowPayment(txns[0], agreement, appId);
+    assertSwapFundingTime(agreement.offer.payload, Number((await algod.status().do()).lastRound));
+    return;
   }
+  if (
+    txns.length !== 2 ||
+    (asa
+      ? !txns[0].assetTransfer || !txns[1].payment || params.indexesToSign.join(',') !== '0,1'
+      : txns.some((txn) => !txn.payment))
+  )
+    throw new Error('Expected atomic escrow and sponsor funding.');
+  if (asa) checkAgreementAssetTransfer(txns[0], agreement, appId);
+  else checkAgreementEscrowPayment(txns[0], agreement, appId);
+  checkAgreementSponsorPayment(txns[1], agreement, sponsor);
+  const escrow = await algod.accountInformation(algosdk.getApplicationAddress(appId)).do();
+  if (agreementEscrowFunded(escrow, agreement))
+    throw new Error('Escrow is already funded. Check the chain before retrying.');
+  const status = await algod.status().do();
+  assertSwapFundingTime(agreement.offer.payload, Number(status.lastRound));
 }
 
 export async function listVerifiedLeakSwaps(
@@ -510,15 +392,14 @@ export async function listVerifiedLeakSwaps(
         )
           return [];
         const selector = txn.applicationCall?.appArgs[0];
-        const method = (
-          record.contract === 'asa' ? [...ASA_METHODS, 'initializeEscrow(pay)void'] : METHODS
-        ).find(
-          (signature) =>
-            selector &&
-            bytesToHex(algosdk.ABIMethod.fromSignature(signature).getSelector()) ===
-              bytesToHex(selector),
-        );
-        return [{ txId: entry.txId, method: method?.split('(')[0] ?? null }];
+        const asa = record.contract === 'asa';
+        const method = [
+          ...(['ready', 'claim', 'refund', 'punish'] as const).map((action) =>
+            contractActionMethod(action, asa),
+          ),
+          ...(asa ? [algosdk.ABIMethod.fromSignature('initializeEscrow(pay)void')] : []),
+        ].find((method) => selector && bytesToHex(method.getSelector()) === bytesToHex(selector));
+        return [{ txId: entry.txId, method: method?.name ?? null }];
       });
     if (!record.settlement) {
       for (const candidate of signedTransactions.filter((entry) =>

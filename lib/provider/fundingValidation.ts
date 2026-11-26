@@ -59,7 +59,7 @@ export function validateProviderRequest(type: unknown, params: unknown): void {
       typeof input.appId !== 'string' ||
       !/^[1-9][0-9]{0,19}$/.test(input.appId) ||
       BigInt(input.appId) > 0xffffffffffffffffn ||
-      !['claim', 'refund'].includes(input.action as string)
+      !['ready', 'claim', 'refund', 'punish'].includes(input.action as string)
     ) {
       throw new Error('Invalid LeakSwap settlement identity.');
     }

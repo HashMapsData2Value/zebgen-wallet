@@ -130,7 +130,6 @@ function harness() {
       getNetworkSettings: async () => ({ monero: { network: 'regtest', networkType: 0 } }),
     },
     '../../lib/provider/base64': {},
-    '../../lib/provider/transactionPreview': {},
     '../../lib/wallet/algoWallet': {
       deriveActiveSeedAlgoAddressAtIndex: async () => ({ algoAddress }),
     },

@@ -16,6 +16,7 @@ import { ed25519 } from '@noble/curves/ed25519.js';
 import * as timingPolicy from '../lib/wallet/swapTimingPolicy.ts';
 import * as roundTiming from 'leakswap-utils/dist/swapTiming.js';
 import * as swapOrigins from '../lib/provider/swapOrigin.ts';
+import * as contractActions from '../lib/swap/contractActions.ts';
 import {
   artifactApi,
   canonical,
@@ -243,7 +244,6 @@ function harness(
   moneroSelection = { activeWalletId: 1 },
 ) {
   const data = new Map();
-  const scanHeights = [];
   const saved = [];
   let journal = [];
   let queue = Promise.resolve();
@@ -312,13 +312,6 @@ function harness(
     },
     './moneroWallet': {
       computeCombinedAddressWithPrivateAndPublic: () => ({ combinedAddress: 'mock-combined' }),
-      combinePrivateSpendKeys: () => 'mock-view-key',
-    },
-    '../monero/moneroDaemon': {
-      scanMoneroFunding: async (_network, _spend, _view, height) => {
-        scanHeights.push(height);
-        return { matureAtomic: '0' };
-      },
     },
     './swapHandshakeVault': {
       loadAcceptedSwap: async () => fixtureAgreement,
@@ -354,6 +347,7 @@ function harness(
     './swapAgreementUse': agreementUse,
     './swapTimingPolicy': timingPolicy,
     './swapSettlement': { verifiedSwapSettlement },
+    '../swap/contractActions': contractActions,
   };
   const locks = {
     request: (_name, action) => {
@@ -398,10 +392,6 @@ function harness(
     saved,
     load,
     algod,
-    scanHeights,
-    setScanner: (scanner) => {
-      modules['../monero/moneroDaemon'].scanMoneroFunding = scanner;
-    },
     setWallet: (material) => {
       modules['./moneroVault'].unlockMoneroWallet = async () => material;
     },
@@ -500,137 +490,6 @@ for (const contract of ['algo', 'asa']) {
     assert.equal(vault.saved.at(-1).settlement.txId, transaction.txID());
   });
 }
-
-test('Set Ready scans from the signed height, with a genesis fallback for legacy offers', async () => {
-  for (const height of [15227, undefined]) {
-    const vault = harness();
-    if (height === undefined) delete agreement.offer.payload.moneroRestoreHeight;
-    else agreement.offer.payload.moneroRestoreHeight = height;
-    agreement.offer.payload.xmrAmount = '1000000000000';
-    vault.algod.accountInformation = () => ({ do: async () => ({ amount: 10000000n }) });
-    const suggestedParams = {
-      fee: 1000n,
-      flatFee: true,
-      firstValid: 1n,
-      lastValid: 100n,
-      genesisHash,
-    };
-    const transactions = [
-      algosdk.makePaymentTxnWithSuggestedParamsFromObject({
-        sender: xin.addr,
-        receiver: ali.addr,
-        amount: 0n,
-        suggestedParams,
-      }),
-      algosdk.makeApplicationNoOpTxnFromObject({
-        sender: ali.addr,
-        appIndex: 42n,
-        appArgs: [algosdk.ABIMethod.fromSignature('setReady(pay)void').getSelector()],
-        suggestedParams,
-      }),
-    ];
-    algosdk.assignGroupID(transactions);
-    await assert.rejects(
-      vault.api.validateAgreementSigning(
-        {
-          agreementDigest: digest,
-          agreementAppId: '42',
-          txns: transactions.map((transaction) =>
-            Buffer.from(algosdk.encodeUnsignedTransaction(transaction)).toString('base64'),
-          ),
-          indexesToSign: [1],
-        },
-        'secret',
-      ),
-      /Mature Monero funding is below/,
-    );
-    assert.deepEqual(vault.scanHeights, [height ?? 0]);
-  }
-});
-
-function readyRequest() {
-  const suggestedParams = {
-    fee: 1000n,
-    flatFee: true,
-    firstValid: 1n,
-    lastValid: 100n,
-    genesisHash,
-  };
-  const group = algosdk.assignGroupID([
-    algosdk.makePaymentTxnWithSuggestedParamsFromObject({
-      sender: xin.addr,
-      receiver: ali.addr,
-      amount: 0n,
-      suggestedParams,
-    }),
-    algosdk.makeApplicationNoOpTxnFromObject({
-      sender: ali.addr,
-      appIndex: 42n,
-      appArgs: [algosdk.ABIMethod.fromSignature('setReady(pay)void').getSelector()],
-      suggestedParams,
-    }),
-  ]);
-  return {
-    agreementDigest: digest,
-    agreementAppId: '42',
-    indexesToSign: [1],
-    txns: group.map((transaction) =>
-      Buffer.from(algosdk.encodeUnsignedTransaction(transaction)).toString('base64'),
-    ),
-  };
-}
-
-test('Set Ready rescans after success and rejects funding lost to a later chain view', async () => {
-  const vault = harness();
-  agreement.offer.payload.xmrAmount = '1000000000000';
-  let matureAtomic = agreement.offer.payload.xmrAmount;
-  let scans = 0;
-  vault.algod.accountInformation = () => ({ do: async () => ({ amount: 10000000n }) });
-  vault.setScanner(async () => {
-    scans += 1;
-    return { matureAtomic };
-  });
-  await vault.api.validateAgreementSigning(readyRequest(), 'secret');
-  matureAtomic = '0';
-  await assert.rejects(
-    vault.api.validateAgreementSigning(readyRequest(), 'secret'),
-    /Mature Monero funding is below/,
-  );
-  assert.equal(scans, 2);
-});
-
-test('Set Ready fails closed on scan RPC errors after a successful scan', async () => {
-  const vault = harness();
-  agreement.offer.payload.xmrAmount = '1000000000000';
-  vault.algod.accountInformation = () => ({ do: async () => ({ amount: 10000000n }) });
-  vault.setScanner(async () => ({ matureAtomic: agreement.offer.payload.xmrAmount }));
-  await vault.api.validateAgreementSigning(readyRequest(), 'secret');
-  vault.setScanner(async () => {
-    throw new Error('daemon disconnected during scan');
-  });
-  await assert.rejects(
-    vault.api.validateAgreementSigning(readyRequest(), 'secret'),
-    /daemon disconnected/,
-  );
-});
-
-test('Set Ready rejects a changed Monero wallet before scanning', async () => {
-  const vault = harness();
-  vault.algod.accountInformation = () => ({ do: async () => ({ amount: 10000000n }) });
-  vault.setWallet({ publicSpendKey: 'ff'.repeat(32) });
-  await assert.rejects(vault.api.validateAgreementSigning(readyRequest(), 'secret'), /Only Ali/);
-  assert.deepEqual(vault.scanHeights, []);
-});
-
-test('Set Ready rejects a changed escrow before scanning', async () => {
-  const vault = harness();
-  vault.algod.accountInformation = () => ({ do: async () => ({ amount: 9999999n }) });
-  await assert.rejects(
-    vault.api.validateAgreementSigning(readyRequest(), 'secret'),
-    /Escrow balance/,
-  );
-  assert.deepEqual(vault.scanHeights, []);
-});
 
 test('vault persists encrypted exact txID before validation returns, including response-loss retry', async () => {
   const vault = harness();
@@ -949,7 +808,7 @@ test('a swap started without Monero remains resumable after its recovered wallet
   }
 });
 
-test('share-bound save, list and Set Ready use the share even while the normal wallet stays active', async () => {
+test('share-bound save and list use the share even while the normal wallet stays active', async () => {
   const vault = harness();
   vault.useShare();
   await vault.api.saveVerifiedLeakSwap(
@@ -960,45 +819,6 @@ test('share-bound save, list and Set Ready use the share even while the normal w
   const listed = await vault.api.listVerifiedLeakSwaps('secret');
   assert.equal(listed.swaps.length, 1);
   assert.equal(listed.swaps[0].appId, '123');
-  agreement.offer.payload.xmrAmount = '1000000000000';
-  vault.algod.accountInformation = () => ({ do: async () => ({ amount: 10000000n }) });
-  const suggestedParams = {
-    fee: 1000n,
-    flatFee: true,
-    firstValid: 1n,
-    lastValid: 100n,
-    genesisHash,
-  };
-  const group = [
-    algosdk.makePaymentTxnWithSuggestedParamsFromObject({
-      sender: xin.addr,
-      receiver: ali.addr,
-      amount: 0n,
-      suggestedParams,
-    }),
-    algosdk.makeApplicationNoOpTxnFromObject({
-      sender: ali.addr,
-      appIndex: 123n,
-      appArgs: [algosdk.ABIMethod.fromSignature('setReady(pay)void').getSelector()],
-      suggestedParams,
-    }),
-  ];
-  algosdk.assignGroupID(group);
-  await assert.rejects(
-    vault.api.validateAgreementSigning(
-      {
-        agreementDigest: digest,
-        agreementAppId: '123',
-        txns: group.map((txn) =>
-          Buffer.from(algosdk.encodeUnsignedTransaction(txn)).toString('base64'),
-        ),
-        indexesToSign: [1],
-      },
-      'secret',
-    ),
-    /Mature Monero funding is below/,
-  );
-  assert.equal(vault.scanHeights.length, 1);
 });
 function sponsoredGroup(method) {
   const suggestedParams = {
@@ -1049,12 +869,16 @@ function simulatedVault(simulate) {
   return { run, requests, vault };
 }
 
-test('generic agreement signing cannot bypass wallet-owned claim or refund settlement', async () => {
-  for (const method of ['leakyClaim(byte[],pay)void', 'leakyRefund(byte[],pay)void']) {
-    const { run, requests, vault } = simulatedVault(async () => ({
+test('generic agreement signing cannot bypass wallet-owned Ready, claim, refund or punish', async () => {
+  for (const method of [
+    'setReady(pay)void',
+    'leakyClaim(byte[],pay)void',
+    'leakyRefund(byte[],pay)void',
+    'punishRefund(pay)void',
+  ]) {
+    const { run, requests } = simulatedVault(async () => ({
       txnGroups: [{ failureMessage: 'logic eval error: assert failed' }],
     }));
-    vault.setScanner(async () => ({ matureAtomic: '0' }));
     await assert.rejects(run(sponsoredGroup(method)), /must use settleLeakSwap/);
     assert.equal(requests.length, 0);
   }
@@ -1079,16 +903,8 @@ test('a node that cannot simulate blocks leaky signing instead of letting it thr
   );
 });
 
-test('punish refund does not publish a key share and is not simulated', async () => {
-  const { run, requests } = simulatedVault(async () => ({
-    txnGroups: [{ failureMessage: 'would fail' }],
-  }));
-  await run(sponsoredGroup('punishRefund(pay)void'));
-  assert.equal(requests.length, 0);
-});
-
 for (const optIn of [false, true]) {
-  test(`ASA punish refund authorizes only the bound sponsored group; re-opt-in=${optIn}`, async () => {
+  test(`ASA punish refund is refused by generic signing; re-opt-in=${optIn}`, async () => {
     const bound = structuredClone(agreement);
     delete bound.offer.payload.algoAmount;
     Object.assign(bound.offer.payload, {
@@ -1098,9 +914,6 @@ for (const optIn of [false, true]) {
     const vault = harness(true, bound, programs(asaCanonical));
     vault.algod.status = () => ({
       do: async () => ({ lastRound: BigInt(bound.offer.payload.t1) }),
-    });
-    vault.setScanner(async () => {
-      throw new Error('Punish must not scan Monero funding');
     });
     vault.algod.simulateTransactions = () => {
       throw new Error('Punish must not simulate a revealing signature');
@@ -1148,20 +961,10 @@ for (const optIn of [false, true]) {
         Buffer.from(algosdk.encodeUnsignedTransaction(txn)).toString('base64'),
       ),
     };
-    await vault.api.validateAgreementSigning(params, 'secret');
-    assert.equal(vault.scanHeights.length, 0);
-    assert.equal(group.at(-1).applicationCall.appArgs.length, 1);
     await assert.rejects(
-      vault.api.validateAgreementSigning(
-        { ...params, indexesToSign: [0, ...params.indexesToSign] },
-        'secret',
-      ),
+      vault.api.validateAgreementSigning(params, 'secret'),
+      /must use settleLeakSwap/,
     );
-    if (optIn)
-      await assert.rejects(
-        vault.api.validateAgreementSigning({ ...params, indexesToSign: [2] }, 'secret'),
-        /sponsored agreement group/,
-      );
   });
 }
 

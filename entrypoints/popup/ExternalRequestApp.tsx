@@ -49,7 +49,6 @@ import { scanMoneroFunding, type MoneroFundingControl } from '../../lib/monero/m
 import { fundingRestoreHeight, validateFundingParams } from '../../lib/provider/fundingValidation';
 import { getNetworkSettings } from '../../lib/network/networkStore';
 import { base64ToBytes, bytesToBase64 } from '../../lib/provider/base64';
-import { requestsSwapReady } from '../../lib/provider/transactionPreview';
 import type { GetPendingRequestResponse, PendingZebgenRequest } from '../../lib/provider/types';
 import {
   deriveActiveSeedAlgoAddressAtIndex,
@@ -433,17 +432,6 @@ function ExternalRequestApp({ requestId }: ExternalRequestAppProps) {
             ))}
           </ul>
         ) : null}
-        {pending.type === 'signAlgorandTransactions' &&
-        requestsSwapReady(
-          pending.params as import('../../lib/provider/types').ZebgenSignAlgorandTransactionsParams,
-        ) ? (
-          <p className="hint">
-            Marks the swap ready for the XMR holder to claim ALGO. For a saved agreement, Zebgen
-            verifies the Monero deposit and its confirmations before signing this Algorand
-            transaction.
-          </p>
-        ) : null}
-
         {pending.type === 'computeMoneroLeakySignature' ? (
           <p className="error">
             Warning: approval gives this site a signature that reveals the selected Monero spend key
@@ -457,22 +445,18 @@ function ExternalRequestApp({ requestId }: ExternalRequestAppProps) {
           <div>
             <p>
               Application {(pending.params as SettleLeakSwapParams).appId}:{' '}
-              {(pending.params as SettleLeakSwapParams).action === 'claim'
-                ? 'claim ALGO to the agreed XMR holder address'
-                : 'refund ALGO to the agreed ALGO holder address'}
-              .
+              {SETTLEMENT_COPY[(pending.params as SettleLeakSwapParams).action].summary}
             </p>
             <p>
-              Algorand fee:{' '}
-              {(pending.params as SettleLeakSwapParams).action === 'claim'
-                ? '8 times the network minimum transaction fee, reimbursed from the sponsor. Claim also applies the agreed protocol fee.'
-                : '7 times the network minimum transaction fee, reimbursed from the sponsor.'}
+              Algorand fee: {SETTLEMENT_COPY[(pending.params as SettleLeakSwapParams).action].fee}
             </p>
-            <p className="error">
-              Approval discloses this swap spend key to your Algorand node during simulation, even
-              if settlement fails. Zebgen submits the transaction directly; confirmation is not
-              guaranteed.
-            </p>
+            {['claim', 'refund'].includes((pending.params as SettleLeakSwapParams).action) ? (
+              <p className="error">
+                Approval discloses this swap spend key to your Algorand node during simulation, even
+                if settlement fails. Zebgen submits the transaction directly; confirmation is not
+                guaranteed.
+              </p>
+            ) : null}
           </div>
         ) : null}
 
@@ -835,12 +819,7 @@ async function computeResult(
       pending.origin,
     );
   if (pending.type === 'settleLeakSwap')
-    return settleLeakSwap(
-      pending.params as SettleLeakSwapParams,
-      secret,
-      pending.origin,
-      control?.signal,
-    );
+    return settleLeakSwap(pending.params as SettleLeakSwapParams, secret, pending.origin, control);
   if (pending.type === 'recoverLeakSwapMonero')
     return recoverLeakSwap(pending.params as RecoverLeakSwapParams, secret);
   if (pending.type === 'createSwapInvite')
@@ -983,7 +962,7 @@ async function computeResult(
     const params =
       pending.params as import('../../lib/provider/types').ZebgenSignAlgorandTransactionsParams;
     onPhase?.('validating');
-    await validateAgreementSigning(params, secret, control);
+    await validateAgreementSigning(params, secret);
     control?.signal?.throwIfAborted();
     onPhase?.('signing');
     const unsignedTxns = params.indexesToSign.map((index) => base64ToBytes(params.txns[index]));
@@ -1100,6 +1079,34 @@ function describeDecodedTransaction(txn: algosdk.Transaction): string {
   return `${type} transaction`;
 }
 
+const SETTLEMENT_COPY: Record<
+  SettleLeakSwapParams['action'],
+  { title: string; summary: string; fee: string }
+> = {
+  ready: {
+    title: 'Confirm Swap Ready',
+    summary:
+      'Marks the swap ready for the XMR holder to claim ALGO. Zebgen first verifies that the mature Monero deposit reaches the agreed amount.',
+    fee: '2 times the network minimum transaction fee; the sponsor pays the ALGO holder its reserve.',
+  },
+  claim: {
+    title: 'Claim LeakSwap ALGO',
+    summary: 'claim ALGO to the agreed XMR holder address.',
+    fee: '8 times the network minimum transaction fee, reimbursed from the sponsor. Claim also applies the agreed protocol fee.',
+  },
+  refund: {
+    title: 'Refund LeakSwap ALGO',
+    summary: 'refund ALGO to the agreed ALGO holder address.',
+    fee: '7 times the network minimum transaction fee, reimbursed from the sponsor.',
+  },
+  punish: {
+    title: 'Punish Refund LeakSwap ALGO',
+    summary:
+      'refund ALGO to the agreed ALGO holder address after the final deadline. No swap key is unlocked or disclosed.',
+    fee: '5 times the network minimum transaction fee, reimbursed from the sponsor.',
+  },
+};
+
 function describeRequest(pending: PendingZebgenRequest): string {
   switch (pending.type) {
     case 'connect':
@@ -1119,9 +1126,7 @@ function describeRequest(pending: PendingZebgenRequest): string {
     case 'depositLeakSwapMonero':
       return 'Deposit Monero for Accepted LeakSwap';
     case 'settleLeakSwap':
-      return (pending.params as SettleLeakSwapParams).action === 'claim'
-        ? 'Claim LeakSwap ALGO'
-        : 'Refund LeakSwap ALGO';
+      return SETTLEMENT_COPY[(pending.params as SettleLeakSwapParams).action].title;
     case 'listLeakSwaps':
       return 'Share Saved LeakSwaps';
     case 'listBitcoinSwaps':
@@ -1147,11 +1152,7 @@ function describeRequest(pending: PendingZebgenRequest): string {
     case 'confirmSwapAcceptance':
       return 'Verify Acceptance Against Saved Offer';
     case 'signAlgorandTransactions':
-      return requestsSwapReady(
-        pending.params as import('../../lib/provider/types').ZebgenSignAlgorandTransactionsParams,
-      )
-        ? 'Confirm Swap Ready'
-        : 'Sign Algorand Transaction';
+      return 'Sign Algorand Transaction';
     case 'computeMoneroLeakySignature':
       return 'Sign LeakSwap Claim/Refund (reveals Monero key)';
     default:

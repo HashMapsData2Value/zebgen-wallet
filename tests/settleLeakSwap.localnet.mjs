@@ -213,6 +213,9 @@ try {
       },
       './swapAgreementArtifact': { agreementSponsorLogicSig: () => sponsor },
       '../swap/contractActions': contractActions,
+      // Claim and refund never scan Monero funding.
+      './moneroWallet': {},
+      '../monero/moneroDaemon': {},
       './swapAgreementTransactions': { assertSafeSigningRequest, checkAgreementTransaction },
       './leakySign': { leakySign },
     };
