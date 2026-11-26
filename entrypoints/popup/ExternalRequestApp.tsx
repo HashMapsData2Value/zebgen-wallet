@@ -3,7 +3,6 @@ import {
   saveVerifiedLeakSwap,
   listVerifiedLeakSwaps,
   validateAgreementSigning,
-  verifyAgreementApplication,
 } from '../../lib/wallet/swapRecordVault';
 import algosdk from 'algosdk';
 import BitcoinHandshakeReview from './bitcoin/BitcoinHandshakeReview';
@@ -36,7 +35,6 @@ import {
 } from '../../lib/bitcoin/wallet/deploySwap';
 import { isBitcoinRequestType, type BitcoinInviteTerms } from '../../lib/bitcoin/provider/requests';
 import { listSavedBitcoinSwaps } from '../../lib/bitcoin/wallet/swapInventory';
-import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { browser } from 'wxt/browser';
 
@@ -56,7 +54,6 @@ import {
   signRawTransactions,
   unlockWallet,
 } from '../../lib/wallet/algoWallet';
-import { leakySign } from '../../lib/wallet/leakySign';
 import {
   getMoneroWalletState,
   loadMoneroCombinedContext,
@@ -432,15 +429,6 @@ function ExternalRequestApp({ requestId }: ExternalRequestAppProps) {
             ))}
           </ul>
         ) : null}
-        {pending.type === 'computeMoneroLeakySignature' ? (
-          <p className="error">
-            Warning: approval gives this site a signature that reveals the selected Monero spend key
-            immediately, even if no Algorand transaction confirms. Simulation also exposes it to the
-            node and cannot guarantee settlement. Only approve if you intend to disclose this swap
-            key share now.
-          </p>
-        ) : null}
-
         {pending.type === 'settleLeakSwap' ? (
           <div>
             <p>
@@ -983,46 +971,6 @@ async function computeResult(
     return { swaps };
   }
 
-  if (pending.type === 'computeMoneroLeakySignature') {
-    const params = pending.params as {
-      moneroWalletId?: number;
-      messageHex: string;
-      agreementDigest?: string;
-      agreementAppId?: string;
-    };
-    const walletId = await resolveSwapWalletId(
-      params.agreementDigest,
-      secret,
-      params.moneroWalletId,
-    );
-    if (params.agreementDigest) {
-      if (!params.agreementAppId) throw new Error('Agreement application ID is required.');
-      await verifyAgreementApplication(
-        params.agreementDigest,
-        BigInt(params.agreementAppId),
-        secret,
-      );
-      if (
-        params.messageHex.toLowerCase() !==
-        bytesToHex(
-          algosdk.decodeAddress(
-            algosdk.getApplicationAddress(BigInt(params.agreementAppId)).toString(),
-          ).publicKey,
-        )
-      )
-        throw new Error('Leaky signature message does not match the agreement application.');
-    }
-    const material = await unlockMoneroWallet(secret, networkSettings.monero.networkType, walletId);
-    if (!material) {
-      throw new Error('No Monero wallet found. Create one in the wallet first.');
-    }
-    const signature = leakySign(
-      hexToBytes(params.messageHex),
-      hexToBytes(material.privateSpendKey),
-    );
-    return { signatureHex: bytesToHex(signature) };
-  }
-
   throw new Error(`Unsupported request type: ${pending.type}`);
 }
 
@@ -1153,8 +1101,6 @@ function describeRequest(pending: PendingZebgenRequest): string {
       return 'Verify Acceptance Against Saved Offer';
     case 'signAlgorandTransactions':
       return 'Sign Algorand Transaction';
-    case 'computeMoneroLeakySignature':
-      return 'Sign LeakSwap Claim/Refund (reveals Monero key)';
     default:
       return 'Zebgen Wallet Request';
   }

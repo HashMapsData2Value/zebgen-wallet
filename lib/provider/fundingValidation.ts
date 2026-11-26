@@ -11,7 +11,6 @@ const REQUEST_TYPES = new Set([
   'computeCombinedMoneroAddress',
   'scanCombinedMoneroFunding',
   'signAlgorandTransactions',
-  'computeMoneroLeakySignature',
   'saveLeakSwap',
   'listLeakSwaps',
   'depositLeakSwapMonero',
@@ -101,7 +100,6 @@ export function validateProviderRequest(type: unknown, params: unknown): void {
       'getMoneroShareInfo',
       'computeCombinedMoneroAddress',
       'scanCombinedMoneroFunding',
-      'computeMoneroLeakySignature',
     ].includes(type)
   ) {
     const input = params as { agreementDigest?: unknown; agreementAppId?: unknown } | null;

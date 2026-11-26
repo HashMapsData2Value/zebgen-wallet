@@ -131,7 +131,6 @@ test('only transactions the wallet is asked to sign are checked, and indexes mus
 test('requests that would expose normal Monero keys require a dedicated agreement in every build', () => {
   const digest = 'ab'.repeat(32);
   for (const type of [
-    'computeMoneroLeakySignature',
     'getMoneroShareInfo',
     'computeCombinedMoneroAddress',
     'scanCombinedMoneroFunding',
@@ -143,16 +142,11 @@ test('requests that would expose normal Monero keys require a dedicated agreemen
     );
     assert.throws(
       () => assertAgreementBound(type, { agreementDigest: 'not-a-digest' }),
-      /saved swap agreement|settleLeakSwap/,
+      /saved swap agreement/,
       type,
     );
     assert.throws(() => assertAgreementBound(type, null), /saved swap agreement/, type);
-    if (type === 'computeMoneroLeakySignature') {
-      assert.throws(
-        () => assertAgreementBound(type, { agreementDigest: digest }),
-        /signatures are not exported/,
-      );
-    } else assert.doesNotThrow(() => assertAgreementBound(type, { agreementDigest: digest }), type);
+    assert.doesNotThrow(() => assertAgreementBound(type, { agreementDigest: digest }), type);
   }
   for (const type of ['signAlgorandTransactions', 'connect', 'listLeakSwaps']) {
     assert.doesNotThrow(() => assertAgreementBound(type, {}), type);

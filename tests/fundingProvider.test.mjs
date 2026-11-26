@@ -239,11 +239,11 @@ test('provider gate recognizes existing operations and rejects unknown requests'
     'getMoneroShareInfo',
     'computeCombinedMoneroAddress',
     'signAlgorandTransactions',
-    'computeMoneroLeakySignature',
   ]) {
     assert.doesNotThrow(() => validateProviderRequest(type, {}));
   }
-  assert.throws(() => validateProviderRequest('scanFunding', params), /Unsupported/);
+  for (const type of ['scanFunding', 'computeMoneroLeakySignature'])
+    assert.throws(() => validateProviderRequest(type, params), /Unsupported/);
 });
 
 test('swap persistence provider rejects malformed identities before approval', () => {
@@ -336,7 +336,6 @@ test('every share operation rejects malformed agreement digests before approval'
     'getMoneroShareInfo',
     'computeCombinedMoneroAddress',
     'scanCombinedMoneroFunding',
-    'computeMoneroLeakySignature',
   ]) {
     assert.doesNotThrow(() =>
       validateProviderRequest(type, { ...params, agreementDigest: 'ab'.repeat(32) }),

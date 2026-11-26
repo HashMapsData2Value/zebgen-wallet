@@ -252,7 +252,7 @@ test('share provider uses the explicit agreement share and delegates settlement 
   );
 });
 
-test('share provider rejects substituted counterparty keys and arbitrary leaky messages before key use', async () => {
+test('share provider rejects substituted counterparty keys before key use', async () => {
   const vault = harness();
   const other = monero.generateMoneroKeyMaterial();
   for (const type of ['computeCombinedMoneroAddress', 'scanCombinedMoneroFunding']) {
@@ -265,20 +265,5 @@ test('share provider rejects substituted counterparty keys and arbitrary leaky m
       /Counterparty keys do not match/,
     );
   }
-  await assert.rejects(
-    vault.invoke('computeMoneroLeakySignature', {
-      agreementDigest: digest,
-      messageHex: '00'.repeat(32),
-    }),
-    /signatures are not exported/,
-  );
-  await assert.rejects(
-    vault.invoke('computeMoneroLeakySignature', {
-      agreementDigest: digest,
-      agreementAppId: '123',
-      messageHex: '00'.repeat(32),
-    }),
-    /signatures are not exported/,
-  );
   assert.equal(vault.unlocked.length, 0);
 });

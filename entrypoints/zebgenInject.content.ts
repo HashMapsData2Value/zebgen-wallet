@@ -85,7 +85,6 @@ export default defineContentScript({
       acceptSwapInvite: (params) => request('acceptSwapInvite', params),
       confirmSwapAcceptance: (params) => request('confirmSwapAcceptance', params),
       signAlgorandTransactions: (params) => request('signAlgorandTransactions', params),
-      computeMoneroLeakySignature: (params) => request('computeMoneroLeakySignature', params),
     };
 
     Object.defineProperty(window, 'zebgen', {
@@ -185,12 +184,6 @@ interface ZebgenProvider {
     txns: string[];
     indexesToSign: number[];
   }) => Promise<{ signedTxns: string[] }>;
-  computeMoneroLeakySignature: (params: {
-    agreementDigest?: string;
-    agreementAppId?: string;
-    moneroWalletId?: number;
-    messageHex: string;
-  }) => Promise<{ signatureHex: string }>;
 }
 
 declare global {

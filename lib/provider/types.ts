@@ -20,8 +20,7 @@ export type ZebgenRequestType =
   | 'createSwapInvite'
   | 'acceptSwapInvite'
   | 'confirmSwapAcceptance'
-  | 'signAlgorandTransactions'
-  | 'computeMoneroLeakySignature';
+  | 'signAlgorandTransactions';
 
 export interface ZebgenConnectResult {
   algoAddress: string | null;
@@ -140,23 +139,6 @@ export interface ZebgenSignAlgorandTransactionsResult {
   // Base64-encoded signed transaction bytes, one per entry of
   // `indexesToSign`, in the same order.
   signedTxns: string[];
-}
-
-// Produces the LeakSwap protocol's "leaky" signature over an arbitrary
-// message (in practice, the LeakSwap contract's application address) using
-// the active Monero wallet's private spend key. Submitting this signature
-// on-chain deliberately discloses that private key, so this is the most
-// sensitive operation the wallet can perform - it must always go through
-// the popup approval flow, never a fast path.
-export interface ZebgenComputeMoneroLeakySignatureParams {
-  agreementDigest?: string;
-  agreementAppId?: string;
-  moneroWalletId?: number;
-  messageHex: string;
-}
-
-export interface ZebgenComputeMoneroLeakySignatureResult {
-  signatureHex: string;
 }
 
 // Page -> content script (window.postMessage)
