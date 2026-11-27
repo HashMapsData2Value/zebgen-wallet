@@ -182,7 +182,7 @@ test('recovery accepts only saved app identity and an optional transaction refer
 });
 
 test('saving terminal state accepts a transaction reference but rejects malformed references', () => {
-  const input = { appId: '42', combinedAddress: '4'.repeat(95) };
+  const input = { agreementDigest: 'a'.repeat(64), appId: '42', combinedAddress: '4'.repeat(95) };
   assert.doesNotThrow(() =>
     validateProviderRequest('saveLeakSwap', { ...input, settlementTxId: 'A'.repeat(52) }),
   );
@@ -247,18 +247,24 @@ test('provider gate recognizes existing operations and rejects unknown requests'
 });
 
 test('swap persistence provider rejects malformed identities before approval', () => {
+  const saved = { agreementDigest: 'a'.repeat(64), combinedAddress: '4'.repeat(95) };
   assert.doesNotThrow(() => validateProviderRequest('listLeakSwaps', {}));
-  assert.doesNotThrow(() =>
-    validateProviderRequest('saveLeakSwap', { appId: '123', combinedAddress: '4'.repeat(95) }),
-  );
-  for (const appId of [undefined, 123, '', '0', '-1', '1.5', '18446744073709551616']) {
+  assert.doesNotThrow(() => validateProviderRequest('saveLeakSwap', { ...saved, appId: '123' }));
+  for (const agreementDigest of [undefined, 'a'.repeat(63)])
     assert.throws(
-      () => validateProviderRequest('saveLeakSwap', { appId, combinedAddress: '4'.repeat(95) }),
-      /identity/,
+      () => validateProviderRequest('saveLeakSwap', { ...saved, appId: '123', agreementDigest }),
+      /agreement digest/,
     );
+  for (const appId of [undefined, 123, '', '0', '-1', '1.5', '18446744073709551616']) {
+    assert.throws(() => validateProviderRequest('saveLeakSwap', { ...saved, appId }), /identity/);
   }
   assert.throws(
-    () => validateProviderRequest('saveLeakSwap', { appId: '123', combinedAddress: 'invalid' }),
+    () =>
+      validateProviderRequest('saveLeakSwap', {
+        ...saved,
+        appId: '123',
+        combinedAddress: 'invalid',
+      }),
     /identity/,
   );
 });
@@ -273,7 +279,10 @@ test('handshake provider accepts only structured terms and link-only responses',
   };
   assert.doesNotThrow(() => validateProviderRequest('createSwapInvite', terms));
   const { deadlineUnit, ...legacy } = terms;
-  assert.throws(() => validateProviderRequest('createSwapInvite', legacy), /Legacy timestamp/);
+  assert.throws(
+    () => validateProviderRequest('createSwapInvite', legacy),
+    /Invalid swap invite terms/,
+  );
   assert.throws(() => validateProviderRequest('createSwapInvite', { ...terms, createdRound: 100 }));
   for (const input of [
     null,

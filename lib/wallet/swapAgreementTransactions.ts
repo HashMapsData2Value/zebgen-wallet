@@ -203,3 +203,10 @@ export function checkAgreementSponsorPayment(
   )
     throw new Error('Unexpected agreement sponsor funding.');
 }
+
+// Offers without a signed Monero restore height cannot be scanned safely.
+export function signedMoneroRestoreHeight(offer: { moneroRestoreHeight?: number }): number {
+  if (offer.moneroRestoreHeight === undefined)
+    throw new Error('The signed offer has no Monero restore height.');
+  return offer.moneroRestoreHeight;
+}

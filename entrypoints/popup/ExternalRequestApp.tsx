@@ -38,11 +38,7 @@ import { listSavedBitcoinSwaps } from '../../lib/bitcoin/wallet/swapInventory';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { browser } from 'wxt/browser';
 
-import {
-  currentRestoreHeight,
-  rememberSwapAddressHeight,
-  swapAddressHeight,
-} from '../../lib/monero/restoreHeight';
+import { signedMoneroRestoreHeight } from '../../lib/wallet/swapAgreementTransactions';
 import { scanMoneroFunding, type MoneroFundingControl } from '../../lib/monero/moneroDaemon';
 import { fundingRestoreHeight, validateFundingParams } from '../../lib/provider/fundingValidation';
 import { getNetworkSettings } from '../../lib/network/networkStore';
@@ -855,7 +851,7 @@ async function computeResult(
       counterpartyPrivateViewKey: string;
       counterpartyPublicSpendKey: string;
     };
-    await assertCounterparty(params, secret);
+    const agreement = await counterpartyAgreement(params, secret);
     const walletId = await resolveSwapWalletId(
       params.agreementDigest,
       secret,
@@ -882,12 +878,8 @@ async function computeResult(
       },
       secret,
     );
-    const height = saved?.restoreHeight ?? (await currentRestoreHeight(networkSettings.monero));
-    const legacyHeight = await swapAddressHeight(combined.combinedAddress);
-    const restoreHeight = Math.min(
-      height ?? 0,
-      fundingRestoreHeight(undefined, legacyHeight ?? height),
-    );
+    const restoreHeight =
+      saved?.restoreHeight ?? signedMoneroRestoreHeight(agreement.offer.payload);
     await saveMoneroCombinedContext(
       {
         version: 1,
@@ -900,14 +892,13 @@ async function computeResult(
       },
       secret,
     );
-    await rememberSwapAddressHeight(combined.combinedAddress, restoreHeight);
     return combined;
   }
 
   if (pending.type === 'scanCombinedMoneroFunding') {
     const params = pending.params;
     validateFundingParams(params);
-    await assertCounterparty(params, secret);
+    const agreement = await counterpartyAgreement(params, secret);
     const walletId = await resolveSwapWalletId(
       params.agreementDigest,
       secret,
@@ -934,7 +925,7 @@ async function computeResult(
     );
     const restoreHeight = fundingRestoreHeight(
       params.restoreHeight,
-      saved?.restoreHeight ?? (await swapAddressHeight(combined.combinedAddress)),
+      saved?.restoreHeight ?? signedMoneroRestoreHeight(agreement.offer.payload),
     );
     const funding = await scanMoneroFunding(
       networkSettings.monero,
@@ -974,7 +965,8 @@ async function computeResult(
   throw new Error(`Unsupported request type: ${pending.type}`);
 }
 
-async function assertCounterparty(
+// Background admission guarantees an agreement digest for share, combined-address and scan requests.
+async function counterpartyAgreement(
   params: {
     agreementDigest?: string;
     counterpartyPublicSpendKey: string;
@@ -982,7 +974,7 @@ async function assertCounterparty(
   },
   secret: string,
 ) {
-  if (!params.agreementDigest) return;
+  if (!params.agreementDigest) throw new Error('A saved swap agreement is required.');
   const agreement = await loadAcceptedSwap(params.agreementDigest, secret);
   const { algoAddress } = await deriveActiveSeedAlgoAddressAtIndex(secret, 0);
   const ali = agreement.offer.payload.aliAlgoAddress === algoAddress;
@@ -997,6 +989,7 @@ async function assertCounterparty(
     params.counterpartyPrivateViewKey !== viewKey
   )
     throw new Error('Counterparty keys do not match the agreement.');
+  return agreement;
 }
 
 function summarizeTransactions(params: unknown): string[] {

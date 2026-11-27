@@ -1,3 +1,4 @@
+import { signedMoneroRestoreHeight } from './swapAgreementTransactions';
 import algosdk from 'algosdk';
 import { verifySwapAgreement, type SwapAgreement } from 'leakswap-utils/dist/swapAgreement.js';
 import { browser } from 'wxt/browser';
@@ -67,14 +68,11 @@ export type SwapInviteTerms =
 export function validateInviteTerms(value: unknown): asserts value is SwapInviteTerms {
   const terms = value as SwapInviteTerms | null;
   const asset = terms && typeof terms === 'object' && 'asset' in terms ? terms.asset : undefined;
-  if (terms && terms.deadlineUnit !== 'round')
-    throw new Error(
-      'Legacy timestamp invitations are no longer supported for new swaps. Request round-based terms.',
-    );
   if (
     !terms ||
     typeof terms !== 'object' ||
     Array.isArray(terms) ||
+    terms.deadlineUnit !== 'round' ||
     Object.keys(terms).sort().join(',') !==
       (asset
         ? 'asset,contract,deadlineUnit,feePolicy,reservePolicy,t0,t1,xmrAmount'
@@ -489,6 +487,7 @@ export async function acceptSwapInvite(
   if (offer.kind !== 'invite') throw new Error('Expected a swap invite link.');
   await verifyHandshake(offer, algosdk.decodeAddress(offer.payload.aliAlgoAddress).publicKey);
   assertUsablePublicSpendKey(offer.payload.aliPublicSpendKey, 'The ALGO holder’s');
+  signedMoneroRestoreHeight(offer.payload);
   const owner = await ownIdentity(secret);
   assertSwapFundingTime(offer.payload, Number((await owner.algod.status().do()).lastRound));
   if (

@@ -4,7 +4,6 @@ import { swapStatus } from '../lib/wallet/swapStatus.ts';
 
 const snapshot = {
   role: 'ali',
-  deadlineUnit: 'round',
   t0: 10000,
   t1: 17200,
   state: 'awaiting',
@@ -14,7 +13,7 @@ const snapshot = {
 };
 
 test('round status uses only a verified node round, never Unix chain time or wall clock', () => {
-  const round = { ...snapshot, deadlineUnit: 'round', chainRound: 9000, chainTime: 9999999999 };
+  const round = { ...snapshot, chainRound: 9000, chainTime: 9999999999 };
   assert.match(swapStatus(round, 9000).title, /Waiting/);
   assert.equal(swapStatus({ ...round, chainRound: 17200 }, 9000).title, 'Punish refund available');
   assert.equal(
@@ -76,8 +75,4 @@ test('stale data, missing chain rounds and absent contracts do not invent settle
     'Select the saved network.',
   );
   assert.equal(swapStatus({ ...snapshot, chainRound: 9999 }, 18000).title, 'Status not verified');
-  assert.throws(
-    () => swapStatus({ ...snapshot, deadlineUnit: undefined }, 9000),
-    /Legacy timestamp/,
-  );
 });

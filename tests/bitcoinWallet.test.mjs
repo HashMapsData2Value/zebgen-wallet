@@ -276,7 +276,7 @@ test('Bitcoin recovery metadata stays encrypted, updates atomically and survives
   assert.ok(buffers.every((bytes) => bytes.every((value) => value === 0)));
 });
 
-test('recovery-only backup restores metadata only for its matching wallet and preserves legacy payloads', async () => {
+test('recovery-only backup restores metadata only for its matching wallet and rejects version 1 payloads', async () => {
   const source = fixture();
   const recovery = {
     version: 1,
@@ -337,13 +337,18 @@ test('recovery-only backup restores metadata only for its matching wallet and pr
     recovery: {
       ...recovery,
       core: {
-        version: 1,
+        version: 2,
         network: 'regtest',
         genesisHash: '0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206',
         receiving: `${foreign.receiving}#abcdefgh`,
         change: `${foreign.change}#12345678`,
         fromHeight: 0,
         rangeEnd: 999,
+        start: {
+          height: 0,
+          blockHash: '0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206',
+        },
+        timestamp: 0,
         through: { height: 100, blockHash: '11'.repeat(32) },
       },
     },
@@ -365,11 +370,8 @@ test('recovery-only backup restores metadata only for its matching wallet and pr
     ...recovery,
     core: {
       ...forged.recovery.core,
-      version: 2,
       receiving: `${owned.receiving}#abcdefgh`,
       change: `${owned.change}#12345678`,
-      start: { height: 0, blockHash: forged.recovery.core.genesisHash },
-      timestamp: 0,
       discovery: {
         gapLimit: 20,
         maxRangeEnd: 9999,
@@ -401,12 +403,12 @@ test('recovery-only backup restores metadata only for its matching wallet and pr
   bytes.fill(0);
   payload.version = 1;
   delete payload.recovery;
-  const legacyBytes = new TextEncoder().encode(JSON.stringify(payload));
-  const encrypted = await encryptSeed(legacyBytes, 'fixture-password');
-  legacyBytes.fill(0);
+  const v1Bytes = new TextEncoder().encode(JSON.stringify(payload));
+  const encrypted = await encryptSeed(v1Bytes, 'fixture-password');
+  v1Bytes.fill(0);
   source.records.set(wallet.id, { ...record, ...encrypted });
-  assert.equal(
-    (await source.api.revealBitcoinWallet(wallet.id, 'fixture-password')).recovery.origin,
-    'legacy',
+  await assert.rejects(
+    source.api.revealBitcoinWallet(wallet.id, 'fixture-password'),
+    /does not match its encrypted backup/,
   );
 });

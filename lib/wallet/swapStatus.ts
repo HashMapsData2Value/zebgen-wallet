@@ -6,12 +6,10 @@ export interface SwapStatusSnapshot {
   funding: 'unknown' | 'empty' | 'present';
   checkedAt: number;
   chainRound?: number;
-  deadlineUnit: 'round';
   issue?: string;
 }
 
 export function swapStatus(swap: SwapStatusSnapshot, now: number) {
-  if (swap.deadlineUnit !== 'round') throw new Error('Legacy timestamp swaps are not supported.');
   if (now - swap.checkedAt > 90 || swap.state === 'unknown')
     return {
       priority: 2,

@@ -8,11 +8,7 @@ import algosdk from 'algosdk';
 import * as contractActions from '../lib/swap/contractActions.ts';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import { leakySign } from '../lib/wallet/leakySign.ts';
-import {
-  assertSafeSigningRequest,
-  checkAgreementTransaction,
-  assertAgreementEscrowFunding,
-} from '../lib/wallet/swapAgreementTransactions.ts';
+import * as agreementTransactions from '../lib/wallet/swapAgreementTransactions.ts';
 import { validateProviderRequest } from '../lib/provider/fundingValidation.ts';
 import * as roundTiming from 'leakswap-utils/dist/swapTiming.js';
 import {
@@ -281,11 +277,7 @@ function fixture(action = 'claim', legacyDeadlines = false, asa = false) {
     },
     './swapAgreementArtifact': { agreementSponsorLogicSig: () => sponsor },
     '../swap/contractActions': contractActions,
-    './swapAgreementTransactions': {
-      assertSafeSigningRequest,
-      checkAgreementTransaction,
-      assertAgreementEscrowFunding,
-    },
+    './swapAgreementTransactions': agreementTransactions,
     './leakySign': {
       leakySign: (...args) => {
         calls.push('leaky-sign');

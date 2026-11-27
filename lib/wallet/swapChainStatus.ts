@@ -29,7 +29,6 @@ export async function readSwapChainStatus(
     funding: 'unknown',
     checkedAt,
     chainRound,
-    deadlineUnit: record.deadlineUnit,
   };
   if (!client)
     return { ...result, issue: 'The Algorand node could not be reached. Refresh to try again.' };

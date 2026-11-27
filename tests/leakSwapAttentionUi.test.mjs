@@ -11,7 +11,7 @@ import * as status from '../lib/wallet/swapStatus.ts';
 import * as swapOrigins from '../lib/provider/swapOrigin.ts';
 import { formatAtomic } from '../lib/wallet/formatAtomic.ts';
 import * as icons from 'lucide-react';
-import { formatRoundDeadline } from '../lib/wallet/swapTiming.ts';
+import { formatRoundDeadline } from 'leakswap-utils/dist/swapTiming.js';
 
 const compiled = ts.transpileModule(
   readFileSync(new URL('../entrypoints/popup/LeakSwapPanel.tsx', import.meta.url), 'utf8'),

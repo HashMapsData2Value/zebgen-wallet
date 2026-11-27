@@ -1155,19 +1155,20 @@ test('extension native transport correlates responses and cancels stale requests
 test('Core receipts restore without rescanning and reject reset checkpoints or incomplete descriptor coverage', async () => {
   const descriptors = deriveBitcoinPublicDescriptors(mnemonic, { network: 'regtest', account: 0 });
   const receipt = {
-    version: 1,
+    version: 2,
     network: 'regtest',
     genesisHash: identity.genesisHash,
     receiving: `${descriptors.receiving}#abcdefgh`,
     change: `${descriptors.change}#12345678`,
     fromHeight: 0,
     rangeEnd: 999,
+    start: { height: 0, blockHash: identity.genesisHash },
+    timestamp: 0,
     through: { height: 10, blockHash: '11'.repeat(32) },
   };
   const { validateBitcoinCoreRecovery } = await import('../lib/bitcoin/recovery.ts');
   const limited = {
     ...receipt,
-    version: 2,
     fromHeight: 5,
     rangeEnd: 1499,
     start: { height: 5, blockHash: '55'.repeat(32) },

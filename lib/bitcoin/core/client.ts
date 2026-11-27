@@ -365,7 +365,7 @@ export class BitcoinCore implements BitcoinAccountDataSource {
           processed.hash !== tip.blockHash ||
           processed.height !== tip.height ||
           (await this.rpc('getblockhash', [recovery.fromHeight], signal)) !==
-            recovery.start?.blockHash
+            recovery.start.blockHash
         )
           throw new Error('Bitcoin Core discovery checkpoint changed.');
         const requiredEnd = Math.max(highest[0] ?? -1, highest[1] ?? -1) + gapLimit;
@@ -434,7 +434,7 @@ export class BitcoinCore implements BitcoinAccountDataSource {
         !found ||
         !Number.isSafeInteger(found.timestamp) ||
         (found.timestamp as number) < 0 ||
-        (found.timestamp as number) > Math.max(1, recovery.timestamp ?? 0) ||
+        (found.timestamp as number) > Math.max(1, recovery.timestamp) ||
         (found.internal !== (index === 1) &&
           !(found.active === false && found.internal === undefined)) ||
         !Array.isArray(found.range) ||
@@ -642,7 +642,7 @@ export class BitcoinCore implements BitcoinAccountDataSource {
       JSON.stringify(txids) !== JSON.stringify(await pendingActivity()) ||
       (await this.tip(operationSignal)).blockHash !== tip.blockHash ||
       (await this.rpc('getblockhash', [recovery.fromHeight], operationSignal)) !==
-        (recovery.start?.blockHash ?? this.identity.genesisHash)
+        recovery.start.blockHash
     )
       throw new Error('Bitcoin Core account balance changed during the scan.');
     const processed = record((await this.wallet(operationSignal)).lastprocessedblock);

@@ -34,7 +34,7 @@ export interface ZebgenConnectParams {
 
 export interface ZebgenSaveLeakSwapParams {
   settlementTxId?: string;
-  agreementDigest?: string;
+  agreementDigest: string;
   appId: string;
   combinedAddress: string;
 }
@@ -54,10 +54,9 @@ export interface ZebgenDepositLeakSwapMoneroResult {
 export interface ZebgenSavedLeakSwap {
   moneroRecovered?: boolean;
   origin?: string;
-  deadlineUnit: 'round';
   createdRound: number;
   settlement?: { kind: 'claim' | 'refund' | 'punish'; txId: string; confirmedRound: string };
-  agreement?: import('leakswap-utils/dist/swapAgreement.js').SwapAgreement;
+  agreement: import('leakswap-utils/dist/swapAgreement.js').SwapAgreement;
   appId: string;
   appAddress: string;
   genesisHash: string;

@@ -13,6 +13,7 @@ import * as handshake from 'leakswap-utils/dist/swapHandshake.js';
 import * as agreement from 'leakswap-utils/dist/swapAgreement.js';
 import * as contexts from '../lib/wallet/combinedAddressContext.ts';
 import * as timingPolicy from '../lib/wallet/swapTimingPolicy.ts';
+import * as agreementTransactions from '../lib/wallet/swapAgreementTransactions.ts';
 import * as swapOrigins from '../lib/provider/swapOrigin.ts';
 import { exportSwapBackup, restoreSwapBackup } from '../lib/wallet/swapBackup.ts';
 import * as bitcoinHandshake from 'leakswap-utils/dist/bitcoinSwapHandshake.js';
@@ -184,6 +185,7 @@ function harness() {
     './swapKeyUse': { reserveSwapKey: async () => {} },
     './spendKeyValidation': spendKeyValidation,
     './swapTimingPolicy': timingPolicy,
+    './swapAgreementTransactions': agreementTransactions,
     './swapAffordability': { assertSwapAffordability: async () => {} },
     '../monero/restoreHeight': { currentRestoreHeight: async () => 123 },
   };
@@ -596,7 +598,7 @@ const terms = () => {
 test('wallet refuses unsafe new invites and authenticated counterparty offers before storing a share', async () => {
   const vault = harness();
   const { deadlineUnit, ...legacy } = terms();
-  await assert.rejects(vault.api.createSwapInvite(legacy, secret), /Legacy timestamp/);
+  await assert.rejects(vault.api.createSwapInvite(legacy, secret), /Invalid swap invite terms/);
   const now = 100000;
   for (const unsafe of [
     { ...terms(), t0: now + 60 },

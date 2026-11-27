@@ -10,7 +10,7 @@ import {
 export interface SwapRecord {
   origin?: string;
   settlement?: { kind: 'claim' | 'refund' | 'punish'; txId: string; confirmedRound: string };
-  agreementDigest?: string;
+  agreementDigest: string;
   contract?: 'asa';
   asset?: { id: string; amount: string; decimals: number };
   version: 1;
@@ -23,7 +23,6 @@ export interface SwapRecord {
   xinAddress: string;
   t0: number;
   t1: number;
-  deadlineUnit: 'round';
   createdRound: number;
   context: CombinedAddressContext;
 }
@@ -97,13 +96,11 @@ export async function saveSettlementEvidence(
 
 export function validateSwapRecord(value: unknown): asserts value is SwapRecord {
   const record = value as SwapRecord | null;
-  if (record && record.deadlineUnit !== 'round')
-    throw new Error(
-      'Legacy timestamp swap records are not supported. Create a new round-based swap; stored data has not been changed.',
-    );
   if (
     !record ||
     record.version !== 1 ||
+    typeof record.agreementDigest !== 'string' ||
+    !/^[0-9a-f]{64}$/.test(record.agreementDigest) ||
     !HASH.test(record.genesisHash) ||
     !/^[1-9][0-9]*$/.test(record.appId) ||
     BigInt(record.appId) > 0xffffffffffffffffn ||
@@ -133,7 +130,6 @@ export function validateSwapRecord(value: unknown): asserts value is SwapRecord 
     if (
       record.contract !== 'asa' ||
       !record.asset ||
-      !record.agreementDigest ||
       !network ||
       Object.keys(record.asset).sort().join(',') !== 'amount,decimals,id' ||
       typeof record.asset.amount !== 'string' ||
@@ -154,8 +150,6 @@ export function validateSwapRecord(value: unknown): asserts value is SwapRecord 
   ) {
     throw new Error('Invalid saved settlement.');
   }
-  if (record.agreementDigest !== undefined && !/^[0-9a-f]{64}$/.test(record.agreementDigest))
-    throw new Error('Invalid saved agreement digest.');
 }
 
 export function swapRecordKey(record: SwapRecord): string {

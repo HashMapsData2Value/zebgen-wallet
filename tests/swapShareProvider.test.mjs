@@ -9,6 +9,7 @@ import { bytesToHex } from '@noble/hashes/utils.js';
 import * as validation from '../lib/provider/fundingValidation.ts';
 import * as requestSafety from '../lib/provider/requestSafety.ts';
 import * as bitcoinRequests from '../lib/bitcoin/provider/requests.ts';
+import * as agreementTransactions from '../lib/wallet/swapAgreementTransactions.ts';
 
 const require = createRequire(import.meta.url);
 function compile(source, modules) {
@@ -113,11 +114,7 @@ function harness() {
         assert.equal(appId, 123n);
       },
     },
-    '../../lib/monero/restoreHeight': {
-      currentRestoreHeight: async () => 100,
-      swapAddressHeight: async () => undefined,
-      rememberSwapAddressHeight: async () => {},
-    },
+    '../../lib/wallet/swapAgreementTransactions': agreementTransactions,
     '../../lib/monero/moneroDaemon': {
       scanMoneroFunding: async (_network, spend, view, height) => {
         scans.push({ spend, view, height });

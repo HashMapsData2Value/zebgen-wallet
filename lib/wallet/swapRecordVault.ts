@@ -24,6 +24,7 @@ import {
   checkAgreementAssetTransfer,
   agreementEscrowFunded,
   assertAgreementEscrowFunding,
+  signedMoneroRestoreHeight,
 } from './swapAgreementTransactions';
 import type { ZebgenSignAlgorandTransactionsParams } from '../provider/types';
 import { agreementSponsorAddress, assertAgreementPrograms } from './swapAgreementArtifact';
@@ -84,8 +85,6 @@ export async function saveVerifiedLeakSwap(
   secret: string,
   origin?: string,
 ): Promise<{ appId: string }> {
-  if (!params.agreementDigest)
-    throw new Error('A signed round-based agreement is required to save a swap.');
   const { settings, algod, genesisHash } = await chain();
   const { algoAddress } = await deriveActiveSeedAlgoAddressAtIndex(secret, 0);
   const walletId = await resolveSwapWalletId(params.agreementDigest, secret);
@@ -147,7 +146,14 @@ export async function saveVerifiedLeakSwap(
     BigInt(params.appId),
     secret,
   );
-  assertRoundDeadlines(agreement.offer.payload);
+  if (agreement.offer.payload.algoGenesisHash !== genesisHash)
+    throw new Error('Saved swap genesis does not match the agreement.');
+  const counterpartyView =
+    role === 'ali'
+      ? agreement.acceptance.payload.xinPrivateViewKey
+      : agreement.offer.payload.aliPrivateViewKey;
+  if (context.counterpartyPrivateViewKey !== counterpartyView)
+    throw new Error('Combined view key does not match the authenticated agreement.');
   const record: SwapRecord = {
     ...(origin ? { origin } : {}),
     version: 1,
@@ -160,37 +166,25 @@ export async function saveVerifiedLeakSwap(
     xinAddress,
     t0: Number(value('t0').uint),
     t1: Number(value('t1').uint),
-    context,
-    deadlineUnit: 'round',
+    agreementDigest: params.agreementDigest,
+    context: {
+      ...context,
+      restoreHeight: Math.min(
+        context.restoreHeight,
+        signedMoneroRestoreHeight(agreement.offer.payload),
+      ),
+    },
     createdRound: agreement.offer.payload.createdRound,
     ...('asset' in agreement.offer.payload
       ? { contract: 'asa' as const, asset: { ...agreement.offer.payload.asset } }
       : {}),
   };
-  if (params.agreementDigest) {
-    if (agreement.offer.payload.algoGenesisHash !== genesisHash)
-      throw new Error('Saved swap genesis does not match the agreement.');
-    const counterpartyView =
-      role === 'ali'
-        ? agreement.acceptance.payload.xinPrivateViewKey
-        : agreement.offer.payload.aliPrivateViewKey;
-    if (context.counterpartyPrivateViewKey !== counterpartyView)
-      throw new Error('Combined view key does not match the authenticated agreement.');
-    record.context = {
-      ...context,
-      restoreHeight: Math.min(
-        context.restoreHeight ?? 0,
-        agreement.offer.payload.moneroRestoreHeight ?? 0,
-      ),
-    };
-    await saveMoneroCombinedContext(record.context, secret);
-    if (role === 'xin') {
-      const escrow = await algod
-        .accountInformation(algosdk.getApplicationAddress(BigInt(params.appId)))
-        .do();
-      assertAgreementEscrowFunding(escrow, agreement);
-    }
-    record.agreementDigest = params.agreementDigest;
+  await saveMoneroCombinedContext(record.context, secret);
+  if (role === 'xin') {
+    const escrow = await algod
+      .accountInformation(algosdk.getApplicationAddress(BigInt(params.appId)))
+      .do();
+    assertAgreementEscrowFunding(escrow, agreement);
   }
   await navigator.locks.request(swapRecordKey(record), () =>
     saveSwapRecord(browser.storage.local, record, secret),
@@ -261,6 +255,8 @@ export async function validateAgreementSigning(
     throw new Error('Conflicting saved agreement binding.');
   const digest = params.agreementDigest ?? bindings[0]?.agreementDigest;
   if (!digest) {
+    if (txns.some((txn) => txn.applicationCall))
+      throw new Error('Application calls can only be signed for a saved swap agreement.');
     assertSafeSigningRequest(txns, params.indexesToSign);
     return;
   }
@@ -436,7 +432,6 @@ export async function listVerifiedLeakSwaps(
       t0: record.t0,
       t1: record.t1,
       restoreHeight: context.restoreHeight,
-      deadlineUnit: record.deadlineUnit,
       createdRound: record.createdRound,
       counterpartyPublicSpendKey: context.counterpartyPublicSpendKey,
       counterpartyPrivateViewKey: context.counterpartyPrivateViewKey,
@@ -450,9 +445,7 @@ export async function listVerifiedLeakSwaps(
       moneroRecovered: moneroState.wallets.some(
         (wallet) => wallet.address === combined.combinedAddress,
       ),
-      ...(record.agreementDigest
-        ? { agreement: await loadAcceptedSwap(record.agreementDigest, secret) }
-        : {}),
+      agreement: await loadAcceptedSwap(record.agreementDigest, secret),
       ...(record.settlement ? { settlement: record.settlement } : {}),
     });
   }

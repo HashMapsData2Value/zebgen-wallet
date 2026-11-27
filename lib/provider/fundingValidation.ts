@@ -121,14 +121,11 @@ export function validateProviderRequest(type: unknown, params: unknown): void {
     const input = params as Record<string, unknown> | null;
     const isAsa = input?.contract === 'asa';
     const asset = input?.asset as Record<string, unknown> | null | undefined;
-    if (input && input.deadlineUnit !== 'round')
-      throw new Error(
-        'Legacy timestamp invitations are no longer supported for new swaps. Request round-based terms.',
-      );
     if (
       !input ||
       typeof input !== 'object' ||
       Array.isArray(input) ||
+      input.deadlineUnit !== 'round' ||
       Object.keys(input).sort().join(',') !==
         (isAsa
           ? 'asset,contract,deadlineUnit,feePolicy,reservePolicy,t0,t1,xmrAmount'
@@ -169,6 +166,8 @@ export function validateProviderRequest(type: unknown, params: unknown): void {
       throw new Error('Invalid swap invite link.');
   }
   if (type === 'saveLeakSwap') {
+    if (typeof (params as { agreementDigest?: unknown } | null)?.agreementDigest !== 'string')
+      throw new Error('Invalid agreement digest.');
     const settlementTxId = (params as { settlementTxId?: unknown } | null)?.settlementTxId;
     if (
       settlementTxId !== undefined &&

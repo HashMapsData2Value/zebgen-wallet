@@ -7,15 +7,15 @@ export interface BitcoinCheckpoint {
 }
 
 export interface BitcoinCoreRecovery {
-  readonly version: 1 | 2;
+  readonly version: 2;
   readonly network: BitcoinNetworkId;
   readonly genesisHash: string;
   readonly receiving: string;
   readonly change: string;
   readonly fromHeight: number;
   readonly rangeEnd: number;
-  readonly start?: BitcoinCheckpoint;
-  readonly timestamp?: number;
+  readonly start: BitcoinCheckpoint;
+  readonly timestamp: number;
   readonly through: BitcoinCheckpoint;
   readonly discovery?: BitcoinCoreDiscovery;
 }
@@ -30,7 +30,7 @@ export interface BitcoinCoreDiscovery {
 
 export interface BitcoinRecoveryMetadata {
   readonly version: 1;
-  readonly origin: 'generated' | 'imported' | 'legacy';
+  readonly origin: 'generated' | 'imported';
   readonly birth: BitcoinCheckpoint | null;
   readonly core: BitcoinCoreRecovery | null;
 }
@@ -92,10 +92,9 @@ export function validateBitcoinCoreRecovery(
   const pattern = new RegExp(
     `^wpkh\\(${prefix}[1-9A-HJ-NP-Za-km-z]{107}\\/[01]\\/\\*\\)#[a-z0-9]{8}$`,
   );
-  const legacy = recovery.version === 1;
   if (
     network === 'signet' ||
-    (!legacy && recovery.version !== 2) ||
+    recovery.version !== 2 ||
     recovery.network !== network ||
     recovery.genesisHash !== BITCOIN_GENESIS_HASHES[network] ||
     !Number.isSafeInteger(recovery.fromHeight) ||
@@ -103,7 +102,6 @@ export function validateBitcoinCoreRecovery(
     !Number.isSafeInteger(recovery.rangeEnd) ||
     (recovery.rangeEnd as number) < 19 ||
     (recovery.rangeEnd as number) > 9999 ||
-    (legacy && (recovery.fromHeight !== 0 || recovery.rangeEnd !== 999)) ||
     typeof recovery.receiving !== 'string' ||
     typeof recovery.change !== 'string' ||
     !pattern.test(recovery.receiving) ||
@@ -116,20 +114,16 @@ export function validateBitcoinCoreRecovery(
   const through = validateBitcoinCheckpoint(recovery.through, network);
   if ((recovery.fromHeight as number) > through.height)
     throw new Error('Bitcoin recovery starts after its verified coverage.');
-  let start: BitcoinCheckpoint | undefined;
-  let timestamp: number | undefined;
-  if (!legacy) {
-    start = validateBitcoinCheckpoint(recovery.start, network);
-    if (
-      start.height !== recovery.fromHeight ||
-      !Number.isSafeInteger(recovery.timestamp) ||
-      (recovery.timestamp as number) < 0 ||
-      (recovery.timestamp as number) > 0xffffffff ||
-      (start.height === 0 && recovery.timestamp !== 0)
-    )
-      throw new Error('Invalid Bitcoin Core recovery start checkpoint.');
-    timestamp = recovery.timestamp as number;
-  }
+  const start = validateBitcoinCheckpoint(recovery.start, network);
+  if (
+    start.height !== recovery.fromHeight ||
+    !Number.isSafeInteger(recovery.timestamp) ||
+    (recovery.timestamp as number) < 0 ||
+    (recovery.timestamp as number) > 0xffffffff ||
+    (start.height === 0 && recovery.timestamp !== 0)
+  )
+    throw new Error('Invalid Bitcoin Core recovery start checkpoint.');
+  const timestamp = recovery.timestamp as number;
   let discovery: BitcoinCoreDiscovery | undefined;
   if (recovery.discovery !== undefined) {
     const found = object(recovery.discovery);
@@ -137,7 +131,6 @@ export function validateBitcoinCoreRecovery(
       value === null ||
       (Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= 0x7fffffff);
     if (
-      legacy ||
       !Number.isSafeInteger(found.gapLimit) ||
       (found.gapLimit as number) < 1 ||
       (found.gapLimit as number) > 1000 ||
@@ -167,14 +160,15 @@ export function validateBitcoinCoreRecovery(
     };
   }
   return {
-    version: legacy ? 1 : 2,
+    version: 2,
     network,
     genesisHash: BITCOIN_GENESIS_HASHES[network],
     receiving: recovery.receiving,
     change: recovery.change,
     fromHeight: recovery.fromHeight as number,
     rangeEnd: recovery.rangeEnd as number,
-    ...(legacy ? {} : { start, timestamp }),
+    start,
+    timestamp,
     through,
     ...(discovery ? { discovery: { ...discovery } } : {}),
   };
@@ -187,7 +181,7 @@ export function validateBitcoinRecoveryMetadata(
   const metadata = object(value);
   if (
     metadata.version !== 1 ||
-    !['generated', 'imported', 'legacy'].includes(metadata.origin as string) ||
+    !['generated', 'imported'].includes(metadata.origin as string) ||
     (metadata.birth !== null && metadata.origin !== 'generated')
   )
     throw new Error('Invalid Bitcoin recovery metadata.');

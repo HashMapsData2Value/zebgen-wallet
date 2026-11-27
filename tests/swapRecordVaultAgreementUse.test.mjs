@@ -50,6 +50,7 @@ const agreement = {
       t0: deadline,
       t1: deadline + 7200,
       algoAmount: '10000000',
+      moneroRestoreHeight: 40,
     },
   },
   acceptance: {
@@ -307,6 +308,7 @@ function harness(
         network: 'regtest',
         counterpartyPublicSpendKey: '03'.repeat(32),
         counterpartyPrivateViewKey: '05'.repeat(32),
+        restoreHeight: 50,
       }),
       unlockMoneroWallet: async () => ({ publicSpendKey: '02'.repeat(32) }),
     },
@@ -410,6 +412,7 @@ function harness(
           ...binding,
           counterpartyPublicSpendKey: '03'.repeat(32),
           counterpartyPrivateViewKey: '05'.repeat(32),
+          restoreHeight: 50,
         };
       };
     },
@@ -701,14 +704,14 @@ test('atomic ALGO funding enforces the node round boundary and fails closed on m
   await assert.rejects(vault.api.validateAgreementSigning(request, 'secret'), /node round/);
 });
 
-test('completed and legacy saved swaps still list without application queries or reservation checks', async () => {
+test('completed saved swaps still list without application queries or reservation checks', async () => {
   const wallets = [{ id: 2, address: 'another-wallet' }];
   const vault = harness(true, agreement, null, wallets);
   await vault.api.saveVerifiedLeakSwap(
     { appId: '123', agreementDigest: digest, combinedAddress: 'mock-combined' },
     'secret',
   );
-  vault.saved.push({ ...vault.saved[0], appId: '124', agreementDigest: undefined });
+  vault.saved.push({ ...vault.saved[0], appId: '124', agreementDigest: 'cd'.repeat(32) });
   vault.algod.getApplicationByID = () => {
     throw new Error('Application was deleted');
   };
@@ -722,7 +725,7 @@ test('completed and legacy saved swaps still list without application queries or
   assert.equal((await vault.api.listVerifiedLeakSwaps('secret')).swaps[0].moneroRecovered, true);
 });
 
-test('website listings isolate origins, legacy records belong to production, and internal access retains all swaps', async () => {
+test('website listings isolate origins, origin-less records belong to production, and internal access retains all swaps', async () => {
   const vault = harness();
   await vault.api.saveVerifiedLeakSwap(
     { appId: '123', agreementDigest: digest, combinedAddress: 'mock-combined' },
@@ -774,7 +777,7 @@ test('saved legacy agreement identity prevents redeployment and a second app bin
   await vault.api.verifyAgreementApplication(digest, 123n, 'secret');
 });
 
-test('invalid deployment selection cannot reserve and generic digest-less signing remains outside this protection', async () => {
+test('invalid deployment selection cannot reserve and digest-less application calls are refused', async () => {
   const vault = harness();
   await assert.rejects(
     vault.sign(deployment(), { indexesToSign: [] }),
@@ -782,7 +785,10 @@ test('invalid deployment selection cannot reserve and generic digest-less signin
   );
   assert.equal(vault.data.size, 0);
   await vault.sign(deployment());
-  await vault.sign(deployment(2000n), { agreementDigest: undefined });
+  await assert.rejects(
+    vault.sign(deployment(2000n), { agreementDigest: undefined }),
+    /only be signed for a saved swap agreement/,
+  );
   assert.equal(vault.data.size, 1);
 });
 
@@ -987,7 +993,6 @@ for (const unit of ['round'])
       'secret',
     );
     assert.equal(vault.saved.length, 1);
-    assert.equal(vault.saved[0].deadlineUnit, unit === 'round' ? 'round' : undefined);
     assert.equal(
       vault.saved[0].createdRound,
       unit === 'round' ? authenticated.offer.payload.createdRound : undefined,

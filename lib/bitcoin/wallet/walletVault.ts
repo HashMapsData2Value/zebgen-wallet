@@ -172,7 +172,7 @@ async function openBitcoinWallet(walletId: number, lockSecret: string) {
       !payload ||
       typeof payload !== 'object' ||
       !('version' in payload) ||
-      (payload.version !== 1 && payload.version !== 2) ||
+      payload.version !== 2 ||
       !('mnemonic' in payload) ||
       typeof payload.mnemonic !== 'string' ||
       !('passphrase' in payload) ||
@@ -193,13 +193,10 @@ async function openBitcoinWallet(walletId: number, lockSecret: string) {
     });
     if (derived.address !== wallet.address || derived.derivationPath !== wallet.derivationPath)
       throw new Error('Bitcoin wallet address does not match its mnemonic.');
-    const recovery =
-      payload.version === 1
-        ? { version: 1 as const, origin: 'legacy' as const, birth: null, core: null }
-        : validateBitcoinRecoveryMetadata(
-            'recovery' in payload ? payload.recovery : undefined,
-            wallet.network,
-          );
+    const recovery = validateBitcoinRecoveryMetadata(
+      'recovery' in payload ? payload.recovery : undefined,
+      wallet.network,
+    );
     bindRecoveryToWallet(recovery, payload.mnemonic, { ...wallet, passphrase: payload.passphrase });
     return { wallet, mnemonic: payload.mnemonic, passphrase: payload.passphrase, recovery, record };
   } finally {

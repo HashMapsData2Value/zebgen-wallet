@@ -30,7 +30,7 @@ const record = {
   xinAddress: 'C'.repeat(58),
   t0: 100,
   t1: 200,
-  deadlineUnit: 'round',
+  agreementDigest: 'ef'.repeat(32),
   createdRound: 50,
   context: {
     version: 1,
@@ -43,29 +43,24 @@ const record = {
   },
 };
 
-test('round metadata survives persistence and legacy records cannot silently change units', async () => {
+test('round metadata survives persistence and records without an agreement are rejected', async () => {
   const store = storage();
-  const round = { ...record, deadlineUnit: 'round', createdRound: 50 };
-  await saveSwapRecord(store, round, 'secret');
-  assert.deepEqual(await listSwapRecords(store, 'secret'), [round]);
+  await saveSwapRecord(store, record, 'secret');
+  assert.deepEqual(await listSwapRecords(store, 'secret'), [record]);
   for (const invalid of [
     { ...record, createdRound: undefined },
-    { ...record, deadlineUnit: undefined },
-    { ...round, createdRound: 100 },
+    { ...record, agreementDigest: undefined },
+    { ...record, createdRound: 100 },
   ])
-    await assert.rejects(
-      saveSwapRecord(storage(), invalid, 'secret'),
-      /Invalid saved swap|Legacy timestamp/,
-    );
-  const legacy = storage();
+    await assert.rejects(saveSwapRecord(storage(), invalid, 'secret'), /Invalid saved swap/);
+  const unbound = storage();
   const oldRecord = { ...record };
-  delete oldRecord.deadlineUnit;
-  delete oldRecord.createdRound;
+  delete oldRecord.agreementDigest;
   const encrypted = await encryptSeed(
     new TextEncoder().encode(JSON.stringify(oldRecord)),
     'secret',
   );
-  await legacy.set({
+  await unbound.set({
     ['leakswapRecord:' +
     JSON.stringify([
       record.genesisHash,
@@ -79,10 +74,10 @@ test('round metadata survives persistence and legacy records cannot silently cha
       iv: Array.from(encrypted.iv),
     },
   });
-  const before = await legacy.get(null);
-  await assert.rejects(listSwapRecords(legacy, 'secret'), /Legacy timestamp/);
-  await assert.rejects(saveSwapRecord(legacy, round, 'secret'), /Legacy timestamp/);
-  assert.deepEqual(await legacy.get(null), before);
+  const before = await unbound.get(null);
+  await assert.rejects(listSwapRecords(unbound, 'secret'), /Invalid saved swap/);
+  await assert.rejects(saveSwapRecord(unbound, record, 'secret'), /Invalid saved swap/);
+  assert.deepEqual(await unbound.get(null), before);
 });
 
 test('encrypted swap survives JSON storage, preserves earliest height, rejects identity replacement', async () => {

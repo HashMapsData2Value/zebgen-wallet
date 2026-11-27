@@ -24,6 +24,7 @@ import {
   checkAgreementTransaction,
   assertAgreementEscrowFunding,
   MAX_SIGNED_FEE_MICROALGOS,
+  signedMoneroRestoreHeight,
 } from './swapAgreementTransactions';
 import { leakySign } from './leakySign';
 import { assertRoundDeadlines } from 'leakswap-utils/dist/swapTiming.js';
@@ -201,7 +202,7 @@ export async function settleLeakSwap(
           settings.monero,
           combined.combinedPublicSpendKey,
           combinePrivateSpendKeys(offer.aliPrivateViewKey, acceptance.xinPrivateViewKey),
-          offer.moneroRestoreHeight ?? 0,
+          signedMoneroRestoreHeight(offer),
           control,
         );
         if (BigInt(funding.matureAtomic) < BigInt(offer.xmrAmount))
