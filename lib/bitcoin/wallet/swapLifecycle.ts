@@ -142,7 +142,7 @@ async function context(params: BitcoinLifecycleParams, secret: string, origin: s
   const coreSettings =
     backend === 'core' ? await getBitcoinCoreSettings(deposit.network.network) : null;
   if (queriesBitcoin && backend === 'core')
-    await createConfiguredBitcoinCore(deposit.network.network);
+    await createConfiguredBitcoinCore(deposit.network.network, secret);
   return {
     params: { ...params },
     site,
@@ -230,7 +230,8 @@ async function bitcoinClient(
 ) {
   const client = await createBitcoinWalletClient(
     owner.deposit.network.network,
-    ordinaryWalletId === undefined ? undefined : { lockSecret: secret, walletId: ordinaryWalletId },
+    secret,
+    ordinaryWalletId,
   );
   if (owner.backend === 'core')
     await (client as BitcoinCore).watchSwapPublicKey(owner.deposit.publicKey);

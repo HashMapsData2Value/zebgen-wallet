@@ -221,10 +221,11 @@ export async function prepareTransaction(
       const wallet = await loadBitcoinWallet(request.walletId, request.lockSecret);
       if (wallet.address !== request.primaryAddress || wallet.network !== request.network)
         throw new Error('Sender wallet changed. Prepare the transaction again.');
-      const client = await createBitcoinWalletClient(request.network, {
-        lockSecret: request.lockSecret,
-        walletId: wallet.id,
-      });
+      const client = await createBitcoinWalletClient(
+        request.network,
+        request.lockSecret,
+        wallet.id,
+      );
       const snapshot = await client.getSnapshot(wallet.address, AbortSignal.timeout(15_000));
       const feeRate = await resolveBitcoinFeeRate(
         client,
@@ -388,7 +389,7 @@ export async function submitPreparedTransaction(
     if (transaction.chain === 'algorand') {
       hash = await submitAlgoPayment(transaction.endpoint, transaction.signed);
     } else if (transaction.chain === 'bitcoin') {
-      const client = await createBitcoinWalletClient(transaction.network);
+      const client = await createBitcoinWalletClient(transaction.network, lockSecret);
       relayAttempted = true;
       hash = await client.broadcast(transaction.transaction, AbortSignal.timeout(15_000));
     } else {

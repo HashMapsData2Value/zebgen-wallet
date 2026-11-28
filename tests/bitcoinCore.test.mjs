@@ -13,6 +13,7 @@ import { deriveBitcoinPublicDescriptors } from '../lib/bitcoin/wallet/keyMateria
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
+import * as seedVault from '../lib/wallet/seedVault.ts';
 import { Address, OutScript, Transaction } from '@scure/btc-signer';
 import { p2wpkh } from '@scure/btc-signer';
 import { HDKey } from '@scure/bip32';
@@ -389,9 +390,8 @@ test('Core RPC confines authentication to loopback and refuses key and administr
   }
 });
 
-test('Core HTTP credentials are session-only, network-bound and never silently replaced by Esplora', async () => {
-  const local = {},
-    session = {};
+test('Core HTTP credentials persist sealed under the wallet secret, network-bound and never silently replaced by Esplora', async () => {
+  const local = {};
   let allowed = true;
   const area = (records) => ({
     get: async () => ({ ...records }),
@@ -414,8 +414,7 @@ test('Core HTTP credentials are session-only, network-bound and never silently r
       Error,
       URL,
       require(name) {
-        if (name === 'wxt/browser')
-          return { browser: { storage: { local: area(local), session: area(session) } } };
+        if (name === 'wxt/browser') return { browser: { storage: { local: area(local) } } };
         if (name === 'leakswap-utils/dist/bitcoinSwapHandshake.js')
           return { BITCOIN_GENESIS_HASHES };
         if (name === '../networkConnection.ts')
@@ -426,6 +425,7 @@ test('Core HTTP credentials are session-only, network-bound and never silently r
             hasBitcoinHostPermission: async () => allowed,
           };
         if (name === './client.ts') return { BitcoinCore };
+        if (name === '../../wallet/seedVault.ts') return seedVault;
         if (name === './httpTransport.ts') return { createHttpCoreRpc, coreEndpoint };
         throw new Error(`Unexpected connection import ${name}`);
       },
@@ -434,7 +434,7 @@ test('Core HTTP credentials are session-only, network-bound and never silently r
   const connection = {
     endpoint: 'http://127.0.0.1:18443',
     username: 'test',
-    password: 'session-secret',
+    password: 'rpc-secret',
   };
   assert.equal(api.LOCAL_REGTEST_CORE_DEFAULTS.endpoint, 'http://127.0.0.1:18443/');
   assert.equal(api.LOCAL_REGTEST_CORE_DEFAULTS.username, 'leakswap');
@@ -463,24 +463,34 @@ test('Core HTTP credentials are session-only, network-bound and never silently r
     assert.equal(defaults.password, '');
     assert.equal(defaults.username, settings?.username ?? '');
   }
-  await assert.rejects(api.createConfiguredBitcoinCore('regtest'), /Configure Bitcoin Core/);
-  await api.saveBitcoinCoreConnection('regtest', connection);
-  assert.ok(!JSON.stringify(local).includes('session-secret'));
-  assert.ok(JSON.stringify(session).includes('session-secret'));
-  assert.equal((await api.getBitcoinCoreConnection('regtest')).password, 'session-secret');
-  assert.ok((await api.createConfiguredBitcoinCore('regtest')) instanceof BitcoinCore);
-  await assert.rejects(api.getBitcoinCoreConnection('mainnet'), /Configure/);
+  const secret = 'wallet-secret';
+  await assert.rejects(
+    api.createConfiguredBitcoinCore('regtest', secret),
+    /Configure Bitcoin Core/,
+  );
+  await assert.rejects(api.saveBitcoinCoreConnection('regtest', connection, ''), /Unlock Zebgen/);
+  await api.saveBitcoinCoreConnection('regtest', connection, secret);
+  assert.ok(!JSON.stringify(local).includes('rpc-secret'));
+  assert.equal((await api.getBitcoinCoreConnection('regtest', secret)).password, 'rpc-secret');
+  assert.equal(Object.hasOwn(await api.getBitcoinCoreSettings('regtest'), 'password'), false);
+  assert.ok((await api.createConfiguredBitcoinCore('regtest', secret)) instanceof BitcoinCore);
+  await assert.rejects(api.getBitcoinCoreConnection('regtest', ''), /Unlock Zebgen/);
+  await assert.rejects(api.getBitcoinCoreConnection('regtest', 'wrong-secret'));
+  await assert.rejects(api.getBitcoinCoreConnection('mainnet', secret), /Configure/);
   allowed = false;
-  await assert.rejects(api.createConfiguredBitcoinCore('regtest'), /Permission/);
+  await assert.rejects(api.createConfiguredBitcoinCore('regtest', secret), /Permission/);
   allowed = true;
   const key = api.bitcoinCoreConnectionKey('regtest');
-  session[key].revision = 'stale';
-  await assert.rejects(api.createConfiguredBitcoinCore('regtest'), /Re-enter/);
-  delete session[key];
-  await assert.rejects(api.createConfiguredBitcoinCore('regtest'), /Re-enter/);
-  await api.saveBitcoinCoreConnection('regtest', null);
+  const saved = local[key];
+  local[key] = { ...saved, revision: 'stale' };
+  await assert.rejects(api.createConfiguredBitcoinCore('regtest', secret), /do not match/);
+  const { password: _sealed, ...unsealed } = saved;
+  local[key] = unsealed;
+  await assert.rejects(api.getBitcoinCoreSettings('regtest'), /Invalid stored/);
+  local[key] = saved;
+  await api.saveBitcoinCoreConnection('regtest', null, secret);
   assert.equal(local[key], undefined);
-  await assert.rejects(api.saveBitcoinCoreConnection('signet', connection), /Signet/);
+  await assert.rejects(api.saveBitcoinCoreConnection('signet', connection, secret), /Signet/);
 });
 
 test('native Core helper checks origin, framing, genesis and public-only imports', async () => {

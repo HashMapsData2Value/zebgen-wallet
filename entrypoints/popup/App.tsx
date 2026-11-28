@@ -1046,7 +1046,10 @@ function App({ variant = 'popup' }: AppProps) {
 
         {isUnlocked && selectedWalletType === 'bitcoin' && sessionLockSecret ? (
           bitcoinView === 'settings' ? (
-            <BitcoinNetworkSettings initialNetwork={bitcoinNetwork} />
+            <BitcoinNetworkSettings
+              initialNetwork={bitcoinNetwork}
+              lockSecret={sessionLockSecret}
+            />
           ) : bitcoinView === 'transaction' && bitcoinSendWallet ? (
             <section className="card">
               <h2 className="chain-title">

@@ -49,9 +49,11 @@ function btc(amount: bigint): string {
 function BitcoinPendingTransactions({
   wallet,
   disabled,
+  lockSecret,
 }: {
   wallet: BitcoinWalletSummary;
   disabled: boolean;
+  lockSecret: string;
 }) {
   const [revision, setRevision] = useState(0);
   const [state, setState] = useState<{
@@ -76,7 +78,7 @@ function BitcoinPendingTransactions({
       setState({ status: 'loading' });
       try {
         backend = await getBitcoinBackend(wallet.network);
-        const client = await createBitcoinWalletClient(wallet.network);
+        const client = await createBitcoinWalletClient(wallet.network, lockSecret);
         request.signal.throwIfAborted();
         const activity = await client.getPendingTransactions(wallet.address, request.signal);
         if (live && !request.signal.aborted)
@@ -136,7 +138,7 @@ function BitcoinPendingTransactions({
       document.removeEventListener('visibilitychange', visible);
       window.removeEventListener('focus', visible);
     };
-  }, [wallet.id, wallet.network, wallet.address, revision]);
+  }, [wallet.id, wallet.network, wallet.address, lockSecret, revision]);
 
   return (
     <section aria-label="Bitcoin pending transactions">
@@ -253,7 +255,7 @@ export default function BitcoinBalance({
             setState(lastVerified.current);
             return;
           }
-          client = await createConfiguredBitcoinCore(wallet.network);
+          client = await createConfiguredBitcoinCore(wallet.network, lockSecret);
           if (context.recovery.core) {
             fromHeight = context.recovery.core.fromHeight;
             if (context.recovery.core.discovery?.status === 'range-limit')
@@ -452,6 +454,7 @@ export default function BitcoinBalance({
         key={`${wallet.id}:${wallet.network}:${wallet.address}`}
         wallet={wallet}
         disabled={disabled}
+        lockSecret={lockSecret}
       />
       {state.endpoint ? (
         <details className="bitcoin-node-details">

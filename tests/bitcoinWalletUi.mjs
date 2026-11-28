@@ -283,12 +283,8 @@ test(
               (await chrome.storage.local.get('zebgen:bitcoin:core:regtest'))[
                 'zebgen:bitcoin:core:regtest'
               ] !== undefined,
-            session:
-              (await chrome.storage.session.get('zebgen:bitcoin:core:regtest'))[
-                'zebgen:bitcoin:core:regtest'
-              ] !== undefined,
           }));
-          assert.deepEqual(remaining, { local: false, session: false });
+          assert.deepEqual(remaining, { local: false });
           assert.deepEqual(errors, []);
           check.diagnostic(
             'Real extension-to-Core confirmed UTXO lookup found exactly 50 BTC before any node wallet/import/history scan. A locally signed pending payment and its fee appeared without recovery, disappeared after confirmation, and pending-only refresh did not rescan UTXOs. No automatic Core mempool/UTXO polling. Optional historical recovery, watch-only descriptors, reload, credential custody and disconnect passed. No native messaging or public requests.',
@@ -1260,7 +1256,7 @@ test(
       coreNode = createServer(async (request, response) => {
         if (
           request.headers.authorization !==
-          `Basic ${Buffer.from('fixture:core-session-only').toString('base64')}`
+          `Basic ${Buffer.from('fixture:core-sealed-secret').toString('base64')}`
         ) {
           response.writeHead(401);
           response.end();
@@ -1411,7 +1407,7 @@ test(
       await connection.locator('#bitcoin-core-password').fill('wrong');
       await connection.getByRole('button', { name: 'Save and test', exact: true }).click();
       await connection.getByText(/Bitcoin Core RPC authentication failed/).waitFor();
-      await connection.locator('#bitcoin-core-password').fill('core-session-only');
+      await connection.locator('#bitcoin-core-password').fill('core-sealed-secret');
       wrongCoreGenesis = true;
       await connection.getByRole('button', { name: 'Save and test', exact: true }).click();
       await connection
@@ -1424,16 +1420,17 @@ test(
       assert.deepEqual(
         await popup.evaluate(async () => ({
           onDisk: JSON.stringify(await chrome.storage.local.get(null)).includes(
-            'core-session-only',
+            'core-sealed-secret',
           ),
-          session:
-            (await chrome.storage.session.get('zebgen:bitcoin:core:regtest'))[
+          sealed: Object.keys(
+            (await chrome.storage.local.get('zebgen:bitcoin:core:regtest'))[
               'zebgen:bitcoin:core:regtest'
-            ].password === 'core-session-only',
+            ].password,
+          ).sort(),
           nativePermission:
             chrome.runtime.getManifest().optional_permissions?.includes('nativeMessaging') ?? false,
         })),
-        { onDisk: false, session: true, nativePermission: false },
+        { onDisk: false, sealed: ['ciphertext', 'iv', 'salt', 'version'], nativePermission: false },
       );
       await layout(popup, 'core-rpc-settings');
       await popup.getByRole('button', { name: 'Back', exact: true }).click();
@@ -1590,11 +1587,15 @@ test(
         ).length,
         scansAfterDiscovery,
       );
-      await popup.evaluate(() => chrome.storage.session.remove('zebgen:bitcoin:core:regtest'));
+      await popup.evaluate(async () => {
+        const key = 'zebgen:bitcoin:core:regtest';
+        const saved = (await chrome.storage.local.get(key))[key];
+        await chrome.storage.local.set({ [key]: { ...saved, revision: 'stale' } });
+      });
       await popup
         .locator('.bitcoin-balance')
         .getByRole('alert')
-        .filter({ hasText: 'Re-enter your Bitcoin Core RPC password' })
+        .filter({ hasText: 'Saved Bitcoin Core RPC credentials do not match' })
         .waitFor();
       await popup.getByRole('button', { name: 'Network settings', exact: true }).click();
       await connection.locator('#bitcoin-backend:enabled').waitFor();
@@ -1679,7 +1680,7 @@ test(
       }
       assert.deepEqual(errors, []);
       check.diagnostic(
-        'Verified real IndexedDB custody and wallet layouts; local Esplora on all four networks and direct authenticated HTTP Core transport through settings, scoped totals, immature breakdowns, recovery/discovery and no polling rescans. Wrong credentials/genesis, session-only secrets, missing-session fail-closed behavior, permission denial, wallet switching and disconnect passed. No native messaging, public node requests or transactions; Core responses in this test are synthetic.',
+        'Verified real IndexedDB custody and wallet layouts; local Esplora on all four networks and direct authenticated HTTP Core transport through settings, scoped totals, immature breakdowns, recovery/discovery and no polling rescans. Wrong credentials/genesis, wallet-sealed secrets, stale-credential fail-closed behavior, permission denial, wallet switching and disconnect passed. No native messaging, public node requests or transactions; Core responses in this test are synthetic.',
       );
     } finally {
       if (coreNode) {

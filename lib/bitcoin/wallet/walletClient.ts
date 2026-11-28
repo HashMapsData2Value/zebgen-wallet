@@ -20,13 +20,14 @@ export async function resolveBitcoinBackend(network: BitcoinNetworkId) {
 
 export async function createBitcoinWalletClient(
   network: BitcoinNetworkId,
-  wallet?: { lockSecret: string; walletId: number },
+  lockSecret: string,
+  walletId?: number,
 ) {
-  const { backend, endpoint } = await resolveBitcoinBackend(network);
+  const { endpoint } = await resolveBitcoinBackend(network);
   if (endpoint) return createBitcoinClient(network, endpoint);
-  const client = await createConfiguredBitcoinCore(network);
-  if (wallet && backend === 'core') {
-    const saved = await loadBitcoinWalletRecovery(wallet.walletId, wallet.lockSecret);
+  const client = await createConfiguredBitcoinCore(network, lockSecret);
+  if (walletId !== undefined) {
+    const saved = await loadBitcoinWalletRecovery(walletId, lockSecret);
     if (!saved.recovery.core)
       throw new Error('Complete Bitcoin Core wallet recovery in Zebgen first.');
     await client.restorePublicDescriptors(saved.recovery.core, saved.descriptors);

@@ -225,7 +225,7 @@ export default function BitcoinWalletPanel({
       let recoveryMetadata = metadata;
       if (metadata.origin === 'generated') {
         try {
-          const client = await createBitcoinWalletClient(network);
+          const client = await createBitcoinWalletClient(network, lockSecret);
           recoveryMetadata = { ...metadata, birth: await client.getCheckpoint(undefined, 6) };
         } catch (failure) {
           console.error(
@@ -313,7 +313,7 @@ export default function BitcoinWalletPanel({
           chosenMaximum > 9999)
       )
         throw new Error('Invalid discovery gap or maximum index.');
-      const core = await createConfiguredBitcoinCore(selected.network);
+      const core = await createConfiguredBitcoinCore(selected.network, lockSecret);
       try {
         await core.createWatchWallet(request.signal);
       } catch (failure) {

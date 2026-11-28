@@ -3,6 +3,7 @@ import { BITCOIN_GENESIS_HASHES } from 'leakswap-utils/dist/bitcoinSwapHandshake
 import { bitcoinConnectionKey, hasBitcoinHostPermission } from '../networkConnection.ts';
 import type { BitcoinNetworkId } from '../wallet/keyMaterial.ts';
 import { BitcoinCore } from './client.ts';
+import { openRecord, sealRecord } from '../../wallet/seedVault.ts';
 import { coreEndpoint, createHttpCoreRpc, type BitcoinCoreConnection } from './httpTransport.ts';
 
 export const LOCAL_REGTEST_CORE_DEFAULTS = Object.freeze({
@@ -40,23 +41,20 @@ export function bitcoinCoreConnectionKey(network: BitcoinNetworkId): string {
   return `zebgen:bitcoin:core:${network}`;
 }
 
-export async function getBitcoinCoreSettings(network: BitcoinNetworkId): Promise<{
-  endpoint: string;
-  username: string;
-  revision: string;
-} | null> {
+async function storedBitcoinCoreSettings(network: BitcoinNetworkId) {
   const key = bitcoinCoreConnectionKey(network);
-  const stored = (await browser.storage.local.get(key))[key];
+  const stored = (await browser.storage.local.get(key))[key] as
+    | Record<string, unknown>
+    | null
+    | undefined;
   if (stored === undefined) return null;
   if (
     !stored ||
     typeof stored !== 'object' ||
     Array.isArray(stored) ||
-    !('endpoint' in stored) ||
+    Object.keys(stored).sort().join(',') !== 'endpoint,password,revision,username' ||
     typeof stored.endpoint !== 'string' ||
-    !('username' in stored) ||
     typeof stored.username !== 'string' ||
-    !('revision' in stored) ||
     typeof stored.revision !== 'string'
   )
     throw new Error('Invalid stored Bitcoin Core settings.');
@@ -64,27 +62,35 @@ export async function getBitcoinCoreSettings(network: BitcoinNetworkId): Promise
     endpoint: coreEndpoint(stored.endpoint),
     username: stored.username,
     revision: stored.revision,
+    password: stored.password,
   };
+}
+
+export async function getBitcoinCoreSettings(network: BitcoinNetworkId): Promise<{
+  endpoint: string;
+  username: string;
+  revision: string;
+} | null> {
+  const stored = await storedBitcoinCoreSettings(network);
+  return (
+    stored && { endpoint: stored.endpoint, username: stored.username, revision: stored.revision }
+  );
 }
 
 export async function getBitcoinCoreConnection(
   network: BitcoinNetworkId,
+  lockSecret: string,
 ): Promise<BitcoinCoreConnection> {
-  const settings = await getBitcoinCoreSettings(network);
+  const settings = await storedBitcoinCoreSettings(network);
   if (!settings) throw new Error('Configure Bitcoin Core RPC in Zebgen network settings.');
-  const key = bitcoinCoreConnectionKey(network);
-  const credential = (await browser.storage.session.get(key))[key];
-  if (
-    !credential ||
-    typeof credential !== 'object' ||
-    !('revision' in credential) ||
-    credential.revision !== settings.revision ||
-    !('password' in credential) ||
-    typeof credential.password !== 'string'
-  )
-    throw new Error(
-      'Re-enter your Bitcoin Core RPC password in network settings for this browser session.',
-    );
+  if (!lockSecret) throw new Error('Unlock Zebgen to use the saved Bitcoin Core RPC credentials.');
+  const credential = await openRecord<{ revision?: unknown; password?: unknown }>(
+    settings.password,
+    lockSecret,
+    'Saved Bitcoin Core RPC credentials are unavailable or damaged.',
+  );
+  if (credential?.revision !== settings.revision || typeof credential.password !== 'string')
+    throw new Error('Saved Bitcoin Core RPC credentials do not match their settings.');
   const connection = {
     endpoint: settings.endpoint,
     username: settings.username,
@@ -97,28 +103,32 @@ export async function getBitcoinCoreConnection(
 export async function saveBitcoinCoreConnection(
   network: BitcoinNetworkId,
   connection: BitcoinCoreConnection | null,
+  lockSecret: string,
 ): Promise<void> {
   const key = bitcoinCoreConnectionKey(network);
   if (!connection) {
-    await browser.storage.session.remove(key);
     await browser.storage.local.remove(key);
     return;
   }
   if (network === 'signet') throw new Error('Core Signet is not yet supported.');
+  if (!lockSecret) throw new Error('Unlock Zebgen to save Bitcoin Core RPC credentials.');
   createHttpCoreRpc(connection);
   const revision = crypto.randomUUID();
-  await browser.storage.session.set({ [key]: { revision, password: connection.password } });
   await browser.storage.local.set({
     [key]: {
       endpoint: coreEndpoint(connection.endpoint),
       username: connection.username,
       revision,
+      password: await sealRecord({ revision, password: connection.password }, lockSecret),
     },
   });
 }
 
-export async function createConfiguredBitcoinCore(network: BitcoinNetworkId): Promise<BitcoinCore> {
-  const connection = await getBitcoinCoreConnection(network);
+export async function createConfiguredBitcoinCore(
+  network: BitcoinNetworkId,
+  lockSecret: string,
+): Promise<BitcoinCore> {
+  const connection = await getBitcoinCoreConnection(network, lockSecret);
   if (!(await hasBitcoinHostPermission(connection.endpoint)))
     throw new Error('Permission to connect to Bitcoin Core is not granted.');
   return new BitcoinCore(

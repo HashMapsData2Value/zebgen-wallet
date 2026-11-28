@@ -27,8 +27,10 @@ type ProbeState = { status: 'idle' | 'testing' | 'ok' | 'error'; message?: strin
 
 export default function BitcoinNetworkSettings({
   initialNetwork,
+  lockSecret,
 }: {
   initialNetwork: BitcoinNetworkId;
+  lockSecret: string;
 }) {
   const [network, setNetwork] = useState(initialNetwork);
   const [endpoint, setEndpoint] = useState(DEFAULT_BITCOIN_ENDPOINTS[initialNetwork]);
@@ -102,8 +104,12 @@ export default function BitcoinNetworkSettings({
       request.signal.throwIfAborted();
       if (backend === 'esplora') await saveBitcoinEndpoint(network, endpoint);
       if (backend === 'core')
-        await saveBitcoinCoreConnection(network, { endpoint: coreUrl, username, password });
-      else await saveBitcoinCoreConnection(network, null);
+        await saveBitcoinCoreConnection(
+          network,
+          { endpoint: coreUrl, username, password },
+          lockSecret,
+        );
+      else await saveBitcoinCoreConnection(network, null, lockSecret);
       await saveBitcoinBackend(network, backend);
       request.signal.throwIfAborted();
       if (backend === 'esplora') setSavedEndpoint(endpoint.trim());
@@ -131,7 +137,7 @@ export default function BitcoinNetworkSettings({
     setProbe({ status: 'testing' });
     try {
       await saveBitcoinEndpoint(network, null);
-      await saveBitcoinCoreConnection(network, null);
+      await saveBitcoinCoreConnection(network, null, lockSecret);
       await saveBitcoinBackend(network, null);
       request.signal.throwIfAborted();
       setSavedEndpoint(null);
@@ -277,8 +283,8 @@ export default function BitcoinNetworkSettings({
               autoComplete="off"
             />
             <p className="hint">
-              Password kept for this browser session only. Remote RPC requires HTTPS. Core Signet is
-              not yet supported.
+              Password saved encrypted under your Zebgen password. Remote RPC requires HTTPS. Core
+              Signet is not yet supported.
             </p>
           </>
         )}
