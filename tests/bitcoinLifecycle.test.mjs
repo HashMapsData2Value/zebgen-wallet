@@ -470,6 +470,9 @@ function fixture({ asa = false, fundingMode = false } = {}) {
     algoBroadcasts: [],
     pending: new Map(),
     blocks: new Map(),
+    history: [],
+    historyRounds: new Map(),
+    indexerOffline: false,
     appDeleted: false,
     algoLoseResponse: false,
   };
@@ -524,6 +527,25 @@ function fixture({ asa = false, fundingMode = false } = {}) {
   const modules = {
     algosdk: {
       ...algosdk,
+      Indexer: function () {
+        return {
+          searchForTransactions() {
+            const query = {
+              applicationID: () => query,
+              txType: () => query,
+              limit: () => query,
+              do: async () => {
+                if (state.indexerOffline) throw new Error('indexer offline');
+                return { transactions: state.history.map((id) => ({ id })) };
+              },
+            };
+            return query;
+          },
+          lookupTransactionByID: (id) => ({
+            do: async () => ({ transaction: { id, confirmedRound: state.historyRounds.get(id) } }),
+          }),
+        };
+      },
       Algodv2: function () {
         return {
           getTransactionParams: () => ({
@@ -602,7 +624,14 @@ function fixture({ asa = false, fundingMode = false } = {}) {
               return state.pending.get(txid);
             },
           }),
-          block: (round) => ({ do: async () => ({ block: state.blocks.get(round) }) }),
+          block: (round) => ({
+            do: async () => ({
+              block: state.blocks.get(round) ?? {
+                header: { round, genesisHash: state.genesis, genesisID: 'localnet' },
+                payset: [],
+              },
+            }),
+          }),
           sendRawTransaction: (blobs) => ({
             do: async () => {
               assert.ok(Object.values(state.data).some((entry) => entry.ciphertext));
@@ -641,6 +670,7 @@ function fixture({ asa = false, fundingMode = false } = {}) {
         algorand: {
           network: 'localnet',
           algod: { server: state.settingsChanged ? 'changed' : 'same' },
+          indexer: {},
         },
       }),
     },
@@ -1647,9 +1677,16 @@ test('confirmed ALGO/ASA counterparty settlements recover BTC locally and resume
       assert.equal(inspected.settlement.confirmedRound, '201');
       assert.deepEqual(inspectionState(), beforeInspection);
       const settlementBlock = state.blocks.get(201n);
+      const settlementPending = state.pending.get(transaction.txID());
+      state.pending.delete(transaction.txID());
+      state.historyRounds.set(transaction.txID(), 201n);
       state.blocks.set(201n, { ...settlementBlock, payset: [] });
-      await assert.rejects(api.executeBitcoinLifecycle(inspection, secret, site), /not included/);
+      await assert.rejects(
+        api.executeBitcoinLifecycle(inspection, secret, site),
+        /not found in its reported block/,
+      );
       state.blocks.set(201n, settlementBlock);
+      state.pending.set(transaction.txID(), settlementPending);
       assert.deepEqual(inspectionState(), beforeInspection);
       const request = { ...params, action: 'recover', settlementTxId: transaction.txID() };
       const retain = { ...request, retain: true };
@@ -1980,6 +2017,73 @@ test('saveLeakSwap binds one verified Bitcoin application per agreement and part
   state.appMismatch = false;
   await save();
   assert.equal(journals().length, 2);
+});
+
+test('Bitcoin inspection discovers the counterparty settlement from history or LocalNet blocks without a transaction ID', async () => {
+  for (const indexerOffline of [false, true]) {
+    const { api, state, params, agreement, xinShare, ali } = fixture();
+    state.algoAddress = agreement.offer.payload.aliAlgoAddress;
+    const suggestedParams = {
+      genesisHash: state.genesis,
+      genesisID: 'localnet',
+      minFee: 1000n,
+      fee: 1000n,
+      firstValid: 150n,
+      lastValid: 3000n,
+    };
+    const noise = algosdk.makeApplicationNoOpTxnFromObject({
+      sender: ali.addr,
+      appIndex: 123n,
+      suggestedParams,
+    });
+    const claim = lifecycle.buildBitcoinContractAction(
+      agreement,
+      123n,
+      'claim',
+      { ...suggestedParams, firstValid: 200n },
+      200n,
+      true,
+      10000n,
+      leakySignSecp256k1(
+        secp256k1SettlementDigest(algosdk.getApplicationAddress(123n).publicKey),
+        xinShare,
+      ),
+    )[1];
+    for (const [round, transaction] of [
+      [150n, noise],
+      [201n, claim],
+    ]) {
+      state.pending.set(transaction.txID(), { confirmedRound: round, txn: { txn: transaction } });
+      state.blocks.set(round, {
+        header: { round, genesisHash: state.genesis, genesisID: 'localnet' },
+        payset: [{ signedTxn: { signedTxn: { txn: transaction } } }],
+      });
+    }
+    Object.assign(state, {
+      appDeleted: true,
+      round: 201n,
+      indexerOffline,
+      history: [noise.txID()],
+    });
+    const inspect = async () =>
+      api.executeBitcoinLifecycle(
+        await api.reviewBitcoinLifecycle(
+          await api.prepareBitcoinLifecycle({ ...params, action: 'inspect' }, secret, site),
+          secret,
+          site,
+        ),
+        secret,
+        site,
+      );
+    if (!indexerOffline) await assert.rejects(inspect(), /No confirmed settlement found/);
+    state.history.push(claim.txID());
+    const { settlement } = await inspect();
+    assert.deepEqual(
+      { ...settlement },
+      { kind: 'claim', txId: claim.txID(), confirmedRound: '201' },
+    );
+    assert.equal(state.shareUnlocks, 0);
+  }
 });
 
 test('competing deposit approvals serialize across popup modules and sign/broadcast only once', async () => {

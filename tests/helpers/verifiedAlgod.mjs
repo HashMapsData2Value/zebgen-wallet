@@ -25,11 +25,28 @@ export function loadVerifiedAlgod(require, { esModuleInterop = true } = {}) {
   return api;
 }
 
+const historySource = ts.transpileModule(
+  readFileSync(new URL('../../lib/swap/settlementHistory.ts', import.meta.url), 'utf8'),
+  {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      esModuleInterop: true,
+    },
+  },
+).outputText;
+
+// Shared wallet modules load for real against each harness's mocked dependencies.
 export function withVerifiedAlgod(require, { prefix = '../', esModuleInterop = true } = {}) {
-  return (name) =>
-    name === `${prefix}algorand/verifiedAlgod`
-      ? loadVerifiedAlgod((dependency) => require(dependency.replace(/^\.\.\//, prefix)), {
-          esModuleInterop,
-        })
-      : require(name);
+  const dependencies = (dependency) => require(dependency.replace(/^\.\.\//, prefix));
+  return (name) => {
+    if (name === `${prefix}algorand/verifiedAlgod`)
+      return loadVerifiedAlgod(dependencies, { esModuleInterop });
+    if (name === `${prefix}swap/settlementHistory`) {
+      const api = {};
+      runInNewContext(historySource, { exports: api, require: dependencies, console, Map });
+      return api;
+    }
+    return require(name);
+  };
 }

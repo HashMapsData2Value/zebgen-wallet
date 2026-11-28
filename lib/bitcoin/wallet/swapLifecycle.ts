@@ -51,6 +51,7 @@ import { getBitcoinBackend, getBitcoinEndpoint } from '../networkConnection';
 import { createBitcoinWalletClient, resolveBitcoinBackend } from './walletClient';
 import { listBitcoinWallets, loadBitcoinWallet, withBitcoinWalletSigningKey } from './walletVault';
 import { loadConfirmedBitcoinDeployment } from './deploySwap';
+import { settlementHistory } from '../../swap/settlementHistory';
 
 export type BitcoinLifecycleAction =
   | 'deposit'
@@ -630,8 +631,7 @@ async function verifiedRecoverySettlement(
     (terminalBytes
       ? algosdk.decodeUnsignedTransaction(base64ToBytes(terminalBytes)).txID()
       : undefined);
-  if (!txId) throw new Error('Provide the confirmed counterparty settlement transaction ID.');
-  if (saved.control?.txId === txId) {
+  if (saved.control && saved.control.txId === txId) {
     assertBitcoinRecoveredControl(
       saved.control,
       owner.agreement,
@@ -644,41 +644,29 @@ async function verifiedRecoverySettlement(
       txId,
     };
   }
-  let round: bigint | undefined;
-  try {
-    const pending = await owner.algod.pendingTransactionInformation(txId).do(undefined, options());
-    if (pending.poolError || pending.txn.txn.txID() !== txId)
-      throw new Error('Settlement receipt does not match the requested transaction.');
-    round = pending.confirmedRound;
-  } catch (failure) {
-    if (!failure || typeof failure !== 'object' || !('status' in failure) || failure.status !== 404)
-      throw failure;
-    const settings = await getNetworkSettings();
-    const endpoint = settings.algorand.indexer;
-    const history = await new algosdk.Indexer(endpoint.token, endpoint.server, endpoint.port)
-      .lookupTransactionByID(txId)
-      .do(undefined, options());
-    if (history.transaction.id !== txId)
-      throw new Error('Settlement history returned a different transaction.');
-    round = history.transaction.confirmedRound;
+  for await (const candidate of settlementHistory(
+    owner.algod,
+    (await getNetworkSettings()).algorand,
+    owner.params.appId,
+    owner.agreement.offer.payload.algoGenesisHash,
+    txId,
+  )) {
+    try {
+      verifyBitcoinSettlement(
+        owner.agreement,
+        BigInt(owner.params.appId),
+        candidate.transaction,
+        candidate.round,
+        candidate.txId,
+      );
+      return candidate;
+    } catch (failure) {
+      if (txId) throw failure;
+    }
   }
-  if (!round || round > (await owner.algod.status().do(undefined, options())).lastRound)
-    throw new Error('Bitcoin recovery requires a confirmed Algorand settlement.');
-  const { block } = await owner.algod.block(round).do(undefined, options());
-  if (
-    block.header.round !== round ||
-    bytesToBase64(block.header.genesisHash) !== owner.agreement.offer.payload.algoGenesisHash
-  )
-    throw new Error('Settlement block does not match the agreed Algorand network and round.');
-  for (const entry of block.payset) {
-    const stored = entry.signedTxn.signedTxn.txn;
-    const encoded = new Map(stored.toEncodingData());
-    if (!stored.genesisHash) encoded.set('gh', block.header.genesisHash);
-    if (entry.hasGenesisID) encoded.set('gen', block.header.genesisID);
-    const transaction = algosdk.Transaction.fromEncodingData(encoded);
-    if (transaction.txID() === txId) return { transaction, round, txId };
-  }
-  throw new Error('Settlement transaction was not included in its claimed confirmed block.');
+  throw new Error(
+    'No confirmed settlement found. Deletion alone does not prove settlement. If the indexer is behind, paste the settlement transaction ID.',
+  );
 }
 
 async function verifiedSettlementReceipt(

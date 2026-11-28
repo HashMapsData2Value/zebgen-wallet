@@ -20,6 +20,7 @@ import {
 import { recoverCombinedWallet } from './combinedRecovery';
 import { recoverSettlementScalar } from './settlementRecovery';
 import { verifiedSwapSettlement } from './swapSettlement';
+import { settlementHistory } from '../swap/settlementHistory';
 
 export interface RecoverLeakSwapParams {
   appId: string;
@@ -113,135 +114,32 @@ export async function recoverLeakSwap(
         scalar: recoverSettlementScalar(transaction, BigInt(cached.confirmedRound), binding),
       };
   }
-  let ids: string[];
-  if (found || (params.inspectOnly && verifiedSettlement)) ids = [];
-  else if (params.settlementTxId) ids = [params.settlementTxId];
-  else {
-    const indexerEndpoint = settings.algorand.indexer;
-    const indexer = new algosdk.Indexer(
-      indexerEndpoint.token,
-      indexerEndpoint.server,
-      indexerEndpoint.port,
-    );
-    ids = [];
-    let next: string | undefined;
-    try {
-      do {
-        let query = indexer
-          .searchForTransactions()
-          .applicationID(BigInt(record.appId))
-          .txType('appl')
-          .limit(100);
-        if (next) query = query.nextToken(next);
-        const page = await query.do();
-        for (const transaction of page.transactions) if (transaction.id) ids.push(transaction.id);
-        next = page.nextToken;
-        if (ids.length > 1000) throw new Error('Too many history entries.');
-      } while (next);
-    } catch (error) {
-      console.error('LeakSwap settlement history lookup failed', error);
-      if (settings.algorand.network !== 'localnet')
-        throw new Error(
-          'History lookup unavailable. Paste the confirmed claim/refund transaction ID and try again.',
-        );
-      const status = await algod.status().do();
-      const lastRound = status.lastRound;
-      const firstRound = lastRound > 2048n ? lastRound - 2047n : 0n;
-      for (
-        let round = lastRound;
-        round >= firstRound && !found && !(params.inspectOnly && verifiedSettlement);
-        round--
-      ) {
-        const { block } = await algod.block(round).do();
-        for (const entry of block.payset) {
-          const storedTransaction = entry.signedTxn.signedTxn.txn;
-          if (
-            !storedTransaction.applicationCall ||
-            storedTransaction.applicationCall.appIndex !== BigInt(record.appId)
-          )
-            continue;
-          const encoded = new Map(storedTransaction.toEncodingData());
-          if (!storedTransaction.genesisHash) encoded.set('gh', block.header.genesisHash);
-          if (entry.hasGenesisID) encoded.set('gen', block.header.genesisID);
-          const transaction = algosdk.Transaction.fromEncodingData(encoded);
-          inspectSettlement(transaction, round);
-          if (params.inspectOnly) {
-            if (verifiedSettlement) break;
-            continue;
-          }
-          try {
-            found = {
-              scalar: recoverSettlementScalar(transaction, round, binding),
-              txId: transaction.txID(),
-              confirmedRound: round.toString(),
-              transaction: bytesToBase64(algosdk.encodeUnsignedTransaction(transaction)),
-            };
-            break;
-          } catch {
-            continue;
-          }
-        }
+  if (!found && !(params.inspectOnly && verifiedSettlement))
+    for await (const { transaction, round, txId } of settlementHistory(
+      algod,
+      settings.algorand,
+      record.appId,
+      record.genesisHash,
+      params.settlementTxId,
+    )) {
+      inspectSettlement(transaction, round);
+      if (params.inspectOnly) {
+        if (verifiedSettlement) break;
+        continue;
+      }
+      if (params.settlementTxId && unavailableReason) throw new Error(unavailableReason);
+      try {
+        found = {
+          scalar: recoverSettlementScalar(transaction, round, binding),
+          txId,
+          confirmedRound: round.toString(),
+          transaction: bytesToBase64(algosdk.encodeUnsignedTransaction(transaction)),
+        };
+        break;
+      } catch (error) {
+        if (params.settlementTxId) throw error;
       }
     }
-  }
-  for (const txId of ids) {
-    if (found || (params.inspectOnly && verifiedSettlement)) break;
-    let pending;
-    try {
-      pending = await algod.pendingTransactionInformation(txId).do();
-    } catch (error) {
-      if (!error || typeof error !== 'object' || !('status' in error) || error.status !== 404)
-        throw error;
-      const indexerEndpoint = settings.algorand.indexer;
-      const indexer = new algosdk.Indexer(
-        indexerEndpoint.token,
-        indexerEndpoint.server,
-        indexerEndpoint.port,
-      );
-      const historical = await indexer.lookupTransactionByID(txId).do();
-      const round = historical.transaction.confirmedRound;
-      if (!round || historical.transaction.id !== txId)
-        throw new Error('History did not return the requested confirmed settlement.');
-      const { block } = await algod.block(round).do();
-      if (bytesToBase64(block.header.genesisHash) !== record.genesisHash)
-        throw new Error('Settlement block network mismatch.');
-      for (const entry of block.payset) {
-        const storedTransaction = entry.signedTxn.signedTxn.txn;
-        const encoded = new Map(storedTransaction.toEncodingData());
-        if (!storedTransaction.genesisHash) encoded.set('gh', block.header.genesisHash);
-        if (entry.hasGenesisID) encoded.set('gen', block.header.genesisID);
-        const transaction = algosdk.Transaction.fromEncodingData(encoded);
-        if (transaction.txID() === txId) {
-          pending = { txn: { txn: transaction }, confirmedRound: round };
-          break;
-        }
-      }
-      if (!pending) throw new Error('Confirmed settlement was not found in its reported block.');
-    }
-    inspectSettlement(pending.txn.txn, pending.confirmedRound ?? 0n);
-    if (params.inspectOnly) {
-      if (verifiedSettlement) break;
-      continue;
-    }
-    if (params.settlementTxId && unavailableReason) throw new Error(unavailableReason);
-    try {
-      const scalar = recoverSettlementScalar(
-        pending.txn.txn,
-        pending.confirmedRound ?? 0n,
-        binding,
-      );
-      if (pending.txn.txn.txID() !== txId) throw new Error('Transaction ID mismatch.');
-      found = {
-        scalar,
-        txId,
-        confirmedRound: pending.confirmedRound!.toString(),
-        transaction: bytesToBase64(algosdk.encodeUnsignedTransaction(pending.txn.txn)),
-      };
-      break;
-    } catch (error) {
-      if (params.settlementTxId) throw error;
-    }
-  }
   if (params.inspectOnly) {
     if (!verifiedSettlement)
       throw new Error(
