@@ -17,7 +17,7 @@ const pageArtifact = resolve(
 );
 const pageContract = resolve(privateRoot, 'swap-page/src/Swap/leakSwapContract.ts');
 const pageBudget = resolve(privateRoot, 'swap-page/src/Swap/fundingBudget.ts');
-const walletSettlement = resolve(root, 'lib/wallet/settleLeakSwap.ts');
+const walletTreasury = resolve(root, 'lib/swap/contractActions.ts');
 const walletRecords = resolve(root, 'lib/wallet/swapRecords.ts');
 const bitcoinDeployment = resolve(root, 'lib/bitcoin/wallet/deploySwap.ts');
 const bitcoinLifecycle = resolve(root, 'lib/bitcoin/swapLifecycle.ts');
@@ -137,7 +137,7 @@ export function createLocalnetAsaPlugin(fixture) {
         path !== walletRecords &&
         path !== pageContract &&
         path !== pageBudget &&
-        path !== walletSettlement
+        path !== walletTreasury
       )
         return null;
       const source = ts.createSourceFile(path, code, ts.ScriptTarget.Latest, true);
@@ -147,8 +147,9 @@ export function createLocalnetAsaPlugin(fixture) {
           const visit = (node) => {
             if (
               bitcoinSettlement &&
-              ts.isStringLiteral(node) &&
-              node.text === 'KMRBWAK47LNYSDWH2FW3Q7BLZFXKHXURZG3SVUONHBHG5MPBNB2PIZKZBA'
+              ts.isIdentifier(node) &&
+              node.text === 'SWAP_TREASURY' &&
+              ts.isArrayLiteralExpression(node.parent)
             ) {
               changes++;
               return factory.createConditionalExpression(
@@ -210,10 +211,7 @@ export function createLocalnetAsaPlugin(fixture) {
                   ),
                 );
               }
-              if (
-                (path === walletSettlement && name === 'TREASURY') ||
-                (path === pageContract && name === 'LEAK_SWAP_TREASURY_ADDRESS')
-              ) {
+              if (path === walletTreasury && name === 'SWAP_TREASURY') {
                 changes++;
                 return factory.updateVariableDeclaration(
                   node,
@@ -280,7 +278,7 @@ export function createLocalnetAsaPlugin(fixture) {
       try {
         assert.equal(
           changes,
-          path === pageContract || handshake || path === walletRecords ? 2 : 1,
+          handshake || path === walletRecords ? 2 : 1,
           `Unexpected ASA fixture transform surface: ${path}`,
         );
         return { code: ts.createPrinter().printFile(transformed.transformed[0]), map: null };
