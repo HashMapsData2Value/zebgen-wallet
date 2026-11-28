@@ -50,7 +50,6 @@ import type { BitcoinCore } from '../core/client';
 import { getBitcoinBackend, getBitcoinEndpoint } from '../networkConnection';
 import { createBitcoinWalletClient, resolveBitcoinBackend } from './walletClient';
 import { listBitcoinWallets, loadBitcoinWallet, withBitcoinWalletSigningKey } from './walletVault';
-import { loadConfirmedBitcoinDeployment } from './deploySwap';
 import { settlementHistory } from '../../swap/settlementHistory';
 
 export type BitcoinLifecycleAction =
@@ -490,9 +489,7 @@ export async function reviewBitcoinLifecycle(
   let payment: BitcoinPaymentReview | null = null;
   let control: BitcoinRecoveredControl | null = null;
   const settlement =
-    owner.params.action === 'inspect'
-      ? await verifiedSettlementReceipt(owner, saved, secret)
-      : null;
+    owner.params.action === 'inspect' ? await verifiedSettlementReceipt(owner, saved) : null;
   const maximumFee = () =>
     owner.params.maxFeeSatoshis !== 'auto'
       ? BigInt(owner.params.maxFeeSatoshis)
@@ -547,7 +544,7 @@ export async function reviewBitcoinLifecycle(
       );
     if (evidence?.status !== 'confirmed')
       throw new Error('Recovering control requires the agreed confirmed, unspent Bitcoin deposit.');
-    const settlement = await verifiedRecoverySettlement(owner, saved, secret);
+    const settlement = await verifiedRecoverySettlement(owner, saved);
     control = {
       round: String(settlement.round),
       transaction: bytesToHex(settlement.transaction.toByte()),
@@ -567,7 +564,7 @@ export async function reviewBitcoinLifecycle(
       payment = restorePayment(saved.recovery.payment);
       if (payment.fee > maximumFee()) throw new Error('Saved recovery fee exceeds this approval.');
     } else {
-      const settlement = await verifiedRecoverySettlement(owner, saved, secret);
+      const settlement = await verifiedRecoverySettlement(owner, saved);
       const recovered = extractBitcoinRecoveryShare(
         owner.agreement,
         BigInt(owner.params.appId),
@@ -607,21 +604,12 @@ export async function reviewBitcoinLifecycle(
 async function verifiedRecoverySettlement(
   owner: Awaited<ReturnType<typeof context>>,
   saved: LifecycleJournal,
-  secret: string,
 ) {
-  if (!saved.deposit && !Object.keys(saved.actions ?? {}).length) {
-    if (owner.role !== 'ali')
-      throw new Error(
-        'Original verified app context is unavailable. Restore the original Bitcoin swap backup.',
-      );
-    const deployment = await loadConfirmedBitcoinDeployment(
-      owner.params.agreementDigest,
-      secret,
-      owner.site,
+  // Like XMR's saved record, the journal proves this app was verified against the agreement.
+  if ((await browser.storage.local.get(journalKey(owner)))[journalKey(owner)] === undefined)
+    throw new Error(
+      'Original verified app context is unavailable. Save this swap in Zebgen or restore its backup.',
     );
-    if (deployment.appId !== BigInt(owner.params.appId))
-      throw new Error('Recovery app does not match the confirmed wallet deployment.');
-  }
   const terminal = saved.actions?.claim ?? saved.actions?.refund ?? saved.actions?.punish;
   const terminalBytes = owner.params.action === 'inspect' ? terminal?.unsigned.at(-1) : undefined;
   const txId =
@@ -672,9 +660,8 @@ async function verifiedRecoverySettlement(
 async function verifiedSettlementReceipt(
   owner: Awaited<ReturnType<typeof context>>,
   saved: LifecycleJournal,
-  secret: string,
 ) {
-  const confirmed = await verifiedRecoverySettlement(owner, saved, secret);
+  const confirmed = await verifiedRecoverySettlement(owner, saved);
   const kind = verifyBitcoinSettlement(
     owner.agreement,
     BigInt(owner.params.appId),
@@ -713,7 +700,7 @@ export async function executeBitcoinRecovery(
           throw new Error(
             'The recovered Bitcoin output changed or is no longer confirmed and unspent.',
           );
-        const settlement = await verifiedRecoverySettlement(owner, saved, secret);
+        const settlement = await verifiedRecoverySettlement(owner, saved);
         const control = {
           round: String(settlement.round),
           transaction: bytesToHex(settlement.transaction.toByte()),
@@ -814,7 +801,7 @@ export async function executeBitcoinRecovery(
         throw new Error(
           'Recovery deposit is spent, reorged or no longer matches the reviewed outpoint. Do not replace uncertain recovery.',
         );
-      const settlement = await verifiedRecoverySettlement(owner, saved, secret);
+      const settlement = await verifiedRecoverySettlement(owner, saved);
       if (!saved.recovery) {
         const recovered = extractBitcoinRecoveryShare(
           owner.agreement,
@@ -1239,11 +1226,7 @@ export async function executeBitcoinLifecycle(
   const action = reviewed.prepared.params.action;
   if (action === 'inspect') {
     const owner = await assertPrepared(reviewed.prepared, secret, origin);
-    const settlement = await verifiedSettlementReceipt(
-      owner,
-      await readJournal(owner, secret),
-      secret,
-    );
+    const settlement = await verifiedSettlementReceipt(owner, await readJournal(owner, secret));
     if (!reviewed.settlement || JSON.stringify(settlement) !== JSON.stringify(reviewed.settlement))
       throw new Error('The confirmed settlement changed. Review it again.');
     return {

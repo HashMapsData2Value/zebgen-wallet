@@ -1607,6 +1607,7 @@ test('confirmed ALGO/ASA counterparty settlements recover BTC locally and resume
         destination.outputs[0].blockHeight = 100;
       } else {
         state.algoAddress = agreement.offer.payload.aliAlgoAddress;
+        await api.saveBitcoinSwapApplication(params.agreementDigest, '123', secret, site);
         const funded = new Transaction();
         funded.addInput({ txid: '23'.repeat(32), index: 0 });
         funded.addOutput({ script: deposit.script, amount: 100000n });
@@ -2019,7 +2020,7 @@ test('saveLeakSwap binds one verified Bitcoin application per agreement and part
   assert.equal(journals().length, 2);
 });
 
-test('Bitcoin inspection discovers the counterparty settlement from history or LocalNet blocks without a transaction ID', async () => {
+test('Bitcoin inspection needs only the saved app binding and discovers the settlement from history or LocalNet blocks', async () => {
   for (const indexerOffline of [false, true]) {
     const { api, state, params, agreement, xinShare, ali } = fixture();
     state.algoAddress = agreement.offer.payload.aliAlgoAddress;
@@ -2059,12 +2060,7 @@ test('Bitcoin inspection discovers the counterparty settlement from history or L
         payset: [{ signedTxn: { signedTxn: { txn: transaction } } }],
       });
     }
-    Object.assign(state, {
-      appDeleted: true,
-      round: 201n,
-      indexerOffline,
-      history: [noise.txID()],
-    });
+    Object.assign(state, { round: 201n, indexerOffline, history: [noise.txID()] });
     const inspect = async () =>
       api.executeBitcoinLifecycle(
         await api.reviewBitcoinLifecycle(
@@ -2075,6 +2071,9 @@ test('Bitcoin inspection discovers the counterparty settlement from history or L
         secret,
         site,
       );
+    await assert.rejects(inspect(), /Original verified app context is unavailable/);
+    await api.saveBitcoinSwapApplication(params.agreementDigest, '123', secret, site);
+    state.appDeleted = true;
     if (!indexerOffline) await assert.rejects(inspect(), /No confirmed settlement found/);
     state.history.push(claim.txID());
     const { settlement } = await inspect();
