@@ -50,7 +50,7 @@
     "@scure/btc-signer": "2.4.1",
     "algosdk": "^3.6.0",
     "idb": "^8.0.3",
-    "leakswap-utils": "file:vendor/leakswap-utils-8da5c650b7c08be9aba9d976ebbe713c4ddb8d79.tgz",
+    "leakswap-utils": "file:vendor/leakswap-utils-5faf4cc4eb0d82a7eefd22b4380183595d1f397a.tgz",
     "lucide-react": "^1.57.0",
     "qrcode.react": "^4.2.0",
     "react": "^19.2.4",
