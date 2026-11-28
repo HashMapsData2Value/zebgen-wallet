@@ -389,6 +389,13 @@ export async function confirmBitcoinSwapAcceptance(
   });
 }
 
+export async function hasBitcoinAgreement(digest: string, secret: string): Promise<boolean> {
+  const owner = await ownIdentity(secret);
+  const keys = ['accepted', 'accept'].map((kind) => bitcoinRecordKey(owner, digest, kind));
+  const stored = await browser.storage.local.get(keys);
+  return keys.some((key) => stored[key] !== undefined);
+}
+
 export async function loadAcceptedBitcoinSwap(
   digest: string,
   secret: string,

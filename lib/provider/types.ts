@@ -36,7 +36,6 @@ export interface ZebgenSaveLeakSwapParams {
   settlementTxId?: string;
   agreementDigest: string;
   appId: string;
-  combinedAddress: string;
 }
 
 export interface ZebgenDepositLeakSwapMoneroParams {

@@ -182,7 +182,7 @@ test('recovery accepts only saved app identity and an optional transaction refer
 });
 
 test('saving terminal state accepts a transaction reference but rejects malformed references', () => {
-  const input = { agreementDigest: 'a'.repeat(64), appId: '42', combinedAddress: '4'.repeat(95) };
+  const input = { agreementDigest: 'a'.repeat(64), appId: '42' };
   assert.doesNotThrow(() =>
     validateProviderRequest('saveLeakSwap', { ...input, settlementTxId: 'A'.repeat(52) }),
   );
@@ -247,7 +247,7 @@ test('provider gate recognizes existing operations and rejects unknown requests'
 });
 
 test('swap persistence provider rejects malformed identities before approval', () => {
-  const saved = { agreementDigest: 'a'.repeat(64), combinedAddress: '4'.repeat(95) };
+  const saved = { agreementDigest: 'a'.repeat(64) };
   assert.doesNotThrow(() => validateProviderRequest('listLeakSwaps', {}));
   assert.doesNotThrow(() => validateProviderRequest('saveLeakSwap', { ...saved, appId: '123' }));
   for (const agreementDigest of [undefined, 'a'.repeat(63)])
@@ -263,7 +263,7 @@ test('swap persistence provider rejects malformed identities before approval', (
       validateProviderRequest('saveLeakSwap', {
         ...saved,
         appId: '123',
-        combinedAddress: 'invalid',
+        combinedAddress: '4'.repeat(95),
       }),
     /identity/,
   );

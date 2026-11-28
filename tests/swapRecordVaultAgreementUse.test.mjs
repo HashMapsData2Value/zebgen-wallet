@@ -247,6 +247,7 @@ function harness(
   const data = new Map();
   const saved = [];
   let journal = [];
+  let bitcoinSaves = null;
   let queue = Promise.resolve();
   const storage = {
     get: async (key) => ({ [key]: structuredClone(data.get(key)) }),
@@ -316,8 +317,12 @@ function harness(
       computeCombinedAddressWithPrivateAndPublic: () => ({ combinedAddress: 'mock-combined' }),
     },
     './swapHandshakeVault': {
+      hasBitcoinAgreement: async () => bitcoinSaves !== null,
       loadAcceptedSwap: async () => fixtureAgreement,
       resolveSwapWalletId: async () => 1,
+    },
+    '../bitcoin/wallet/swapLifecycle': {
+      saveBitcoinSwapApplication: async (...args) => bitcoinSaves.push(args),
     },
     'leakswap-utils/dist/swapAgreement.js': { assertAgreementState },
     'leakswap-utils/dist/swapTiming.js': roundTiming,
@@ -400,6 +405,7 @@ function harness(
     setJournal: (entries) => {
       journal = entries;
     },
+    useBitcoin: () => (bitcoinSaves = []),
     useShare: () => {
       modules['./swapHandshakeVault'].resolveSwapWalletId = async () => -41;
       modules['./moneroVault'].unlockMoneroWallet = async (_secret, _network, walletId) => {
@@ -451,7 +457,6 @@ for (const contract of ['algo', 'asa']) {
       context: {
         walletId: 1,
         network: 'regtest',
-        combinedAddress: 'mock-combined',
         counterpartyPublicSpendKey: publicKey,
       },
     };
@@ -485,7 +490,6 @@ for (const contract of ['algo', 'asa']) {
       {
         appId: '42',
         agreementDigest: digest,
-        combinedAddress: 'mock-combined',
         settlementTxId: transaction.txID(),
       },
       'secret',
@@ -708,7 +712,7 @@ test('completed saved swaps still list without application queries or reservatio
   const wallets = [{ id: 2, address: 'another-wallet' }];
   const vault = harness(true, agreement, null, wallets);
   await vault.api.saveVerifiedLeakSwap(
-    { appId: '123', agreementDigest: digest, combinedAddress: 'mock-combined' },
+    { appId: '123', agreementDigest: digest },
     'secret',
   );
   vault.saved.push({ ...vault.saved[0], appId: '124', agreementDigest: 'cd'.repeat(32) });
@@ -728,7 +732,7 @@ test('completed saved swaps still list without application queries or reservatio
 test('website listings isolate origins, origin-less records belong to production, and internal access retains all swaps', async () => {
   const vault = harness();
   await vault.api.saveVerifiedLeakSwap(
-    { appId: '123', agreementDigest: digest, combinedAddress: 'mock-combined' },
+    { appId: '123', agreementDigest: digest },
     'secret',
     'https://beta.leakswap.com',
   );
@@ -751,7 +755,7 @@ test('website listings isolate origins, origin-less records belong to production
 
 test('saveVerifiedLeakSwap cannot save two matching applications under one agreement', async () => {
   const vault = harness();
-  const params = { appId: '123', agreementDigest: digest, combinedAddress: 'mock-combined' };
+  const params = { appId: '123', agreementDigest: digest };
   await vault.api.saveVerifiedLeakSwap(params, 'secret');
   assert.equal(vault.saved.length, 1);
   await assert.rejects(
@@ -760,6 +764,29 @@ test('saveVerifiedLeakSwap cannot save two matching applications under one agree
   );
   assert.equal(vault.saved.length, 1);
   await assert.rejects(vault.sign(deployment()), /permanently/);
+});
+
+test('saveVerifiedLeakSwap binds Bitcoin agreements through their lifecycle without Monero records', async () => {
+  const vault = harness();
+  const saves = vault.useBitcoin();
+  const origin = 'https://beta.leakswap.com';
+  const saved = await vault.api.saveVerifiedLeakSwap(
+    { appId: '123', agreementDigest: digest },
+    'secret',
+    origin,
+  );
+  assert.equal(saved.appId, '123');
+  assert.deepEqual(Array.from(saves, (args) => [...args]), [[digest, '123', 'secret', origin]]);
+  for (const [params, site] of [
+    [{ appId: '123', agreementDigest: digest }, undefined],
+    [{ appId: '123', agreementDigest: digest, settlementTxId: 'A'.repeat(52) }, origin],
+  ])
+    await assert.rejects(
+      vault.api.saveVerifiedLeakSwap(params, 'secret', site),
+      /lifecycle approvals/,
+    );
+  assert.equal(saves.length, 1);
+  assert.equal(vault.saved.length, 0);
 });
 
 test('saved legacy agreement identity prevents redeployment and a second app binding', async () => {
@@ -798,7 +825,7 @@ test('a swap started without Monero remains resumable after its recovered wallet
   const vault = harness(true, agreement, null, wallets, selection);
   vault.useShare();
   await vault.api.saveVerifiedLeakSwap(
-    { appId: '123', agreementDigest: digest, combinedAddress: 'mock-combined' },
+    { appId: '123', agreementDigest: digest },
     'secret',
   );
   assert.equal(vault.saved[0].context.walletId, -41);
@@ -818,7 +845,7 @@ test('share-bound save and list use the share even while the normal wallet stays
   const vault = harness();
   vault.useShare();
   await vault.api.saveVerifiedLeakSwap(
-    { appId: '123', agreementDigest: digest, combinedAddress: 'mock-combined' },
+    { appId: '123', agreementDigest: digest },
     'secret',
   );
   assert.equal(vault.saved[0].context.walletId, -41);
@@ -989,7 +1016,7 @@ for (const unit of ['round'])
     const vault = harness(true, authenticated, programs(canonical));
     await vault.api.verifyAgreementApplication(digest, 123n, 'secret');
     await vault.api.saveVerifiedLeakSwap(
-      { appId: '123', agreementDigest: digest, combinedAddress: 'mock-combined' },
+      { appId: '123', agreementDigest: digest },
       'secret',
     );
     assert.equal(vault.saved.length, 1);
@@ -1043,7 +1070,7 @@ for (const [name, unit, artifact, alter] of [
     );
     await assert.rejects(
       vault.api.saveVerifiedLeakSwap(
-        { appId: '123', agreementDigest: digest, combinedAddress: 'mock-combined' },
+        { appId: '123', agreementDigest: digest },
         'secret',
       ),
       /supported LeakSwap protocol|Legacy timestamp/,

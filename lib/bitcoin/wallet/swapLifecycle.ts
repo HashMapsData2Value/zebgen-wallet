@@ -158,7 +158,10 @@ async function context(params: BitcoinLifecycleParams, secret: string, origin: s
   };
 }
 
-async function fundedApplication(owner: Awaited<ReturnType<typeof context>>) {
+async function fundedApplication(
+  owner: Awaited<ReturnType<typeof context>>,
+  action = owner.params.action,
+) {
   const appId = BigInt(owner.params.appId);
   const app = await owner.algod.getApplicationByID(appId).do(undefined, options());
   const ready = assertBitcoinSwapApplication(app, appId, owner.agreement);
@@ -188,12 +191,11 @@ async function fundedApplication(owner: Awaited<ReturnType<typeof context>>) {
       !holding ||
       holding.isFrozen ||
       escrow.amount < 200_000n ||
-      (['deposit', 'confirmations', 'ready', 'claim'].includes(owner.params.action) &&
+      (['deposit', 'confirmations', 'ready', 'claim'].includes(action) &&
         holding.amount !== BigInt(terms.asset.amount))
     )
       throw new Error('The agreed ASA escrow, parameters or unfrozen funding are unavailable.');
     asa = { assetId: terms.asset.id, amount: String(holding.amount) };
-    const action = owner.params.action;
     if (action === 'claim' || action === 'refund' || action === 'punish') {
       const recipient = await owner.algod
         .accountInformation(owner.algoAddress)
@@ -233,6 +235,48 @@ async function bitcoinClient(
   if (owner.backend === 'core')
     await (client as BitcoinCore).watchSwapPublicKey(owner.deposit.publicKey);
   return client;
+}
+
+export async function saveBitcoinSwapApplication(
+  agreementDigest: string,
+  appId: string,
+  secret: string,
+  origin: string,
+) {
+  const owner = await context(
+    {
+      agreementDigest,
+      appId,
+      action: 'inspect',
+      feeRate: 'auto',
+      maxFeeSatoshis: 'auto',
+      maxFeeMicroAlgos: '1000',
+    },
+    secret,
+    origin,
+  );
+  await navigator.locks.request(`leakswap-bitcoin-lifecycle:${agreementDigest}`, async () => {
+    const key = journalKey(owner);
+    const stored = (await browser.storage.local.get(key))[key];
+    if (stored !== undefined) {
+      const saved = await openRecord<LifecycleJournal>(
+        stored,
+        secret,
+        'Invalid encrypted Bitcoin lifecycle journal.',
+      );
+      if (saved.appId !== appId)
+        throw new Error('Agreement is already bound to another application.');
+      return readJournal(owner, secret);
+    }
+    if (owner.role === 'xin') await fundedApplication(owner, 'deposit');
+    else
+      assertBitcoinSwapApplication(
+        await owner.algod.getApplicationByID(BigInt(appId)).do(undefined, options()),
+        BigInt(appId),
+        owner.agreement,
+      );
+    await writeJournal(owner, await readJournal(owner, secret), secret);
+  });
 }
 
 export async function prepareBitcoinLifecycle(

@@ -174,14 +174,14 @@ export function validateProviderRequest(type: unknown, params: unknown): void {
       (typeof settlementTxId !== 'string' || !/^[A-Z2-7]{52}$/.test(settlementTxId))
     )
       throw new Error('Invalid settlement transaction ID.');
-    const input = params as { appId?: unknown; combinedAddress?: unknown } | null;
+    const input = params as Record<string, unknown>;
     if (
-      !input ||
+      Object.keys(input).some(
+        (key) => !['agreementDigest', 'appId', 'settlementTxId'].includes(key),
+      ) ||
       typeof input.appId !== 'string' ||
       !/^[1-9][0-9]*$/.test(input.appId) ||
-      BigInt(input.appId) > 0xffffffffffffffffn ||
-      typeof input.combinedAddress !== 'string' ||
-      !/^[1-9A-HJ-NP-Za-km-z]{95}$/.test(input.combinedAddress)
+      BigInt(input.appId) > 0xffffffffffffffffn
     )
       throw new Error('Invalid swap identity.');
   }

@@ -672,7 +672,13 @@ function fixture({ asa = false, fundingMode = false } = {}) {
     },
     '../../wallet/swapHandshakeVault': { loadAcceptedBitcoinSwap: async () => agreement },
     '../../wallet/seedVault': seedVault,
-    '../deployment': { ...deployment, assertBitcoinSwapApplication: () => state.ready },
+    '../deployment': {
+      ...deployment,
+      assertBitcoinSwapApplication: () => {
+        if (state.appMismatch) throw new Error('Application does not match the agreement.');
+        return state.ready;
+      },
+    },
     '../funding': funding,
     '../swapLifecycle': lifecycle,
     '../transactions': transactions,
@@ -1936,6 +1942,44 @@ test('confirmed ALGO/ASA counterparty settlements recover BTC locally and resume
       );
       assert.equal(rejected.writes, 0);
     }
+});
+
+test('saveLeakSwap binds one verified Bitcoin application per agreement and party', async () => {
+  const { api, state, params, agreement } = fixture();
+  const save = (appId = '123') =>
+    api.saveBitcoinSwapApplication(params.agreementDigest, appId, secret, site);
+  const journals = () =>
+    Object.keys(state.data).filter((key) => key.startsWith('leakswapBitcoinLifecycle:'));
+  state.amount = 0n;
+  await assert.rejects(save(), /not correctly funded/);
+  state.amount = 1000000n;
+  state.appMismatch = true;
+  await assert.rejects(save(), /does not match/);
+  assert.deepEqual(journals(), []);
+  state.appMismatch = false;
+  await save();
+  const [key] = journals();
+  const envelope = state.data[key];
+  assert.deepEqual(await seedVault.openRecord(envelope, secret, 'journal'), {
+    version: 1,
+    agreementDigest: params.agreementDigest,
+    algoGenesisHash: agreement.offer.payload.algoGenesisHash,
+    algoAddress: state.algoAddress,
+    origin: site,
+    appId: '123',
+  });
+  await save();
+  assert.equal(state.data[key], envelope);
+  await assert.rejects(save('124'), /another application/);
+  assert.equal(state.data[key], envelope);
+  await api.prepareBitcoinLifecycle(params, secret, site);
+  state.algoAddress = agreement.offer.payload.aliAlgoAddress;
+  state.amount = 0n;
+  state.appMismatch = true;
+  await assert.rejects(save(), /does not match/);
+  state.appMismatch = false;
+  await save();
+  assert.equal(journals().length, 2);
 });
 
 test('competing deposit approvals serialize across popup modules and sign/broadcast only once', async () => {

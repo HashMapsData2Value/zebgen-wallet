@@ -14,7 +14,8 @@ import {
   unlockMoneroWallet,
 } from './moneroVault';
 import { computeCombinedAddressWithPrivateAndPublic } from './moneroWallet';
-import { loadAcceptedSwap, resolveSwapWalletId } from './swapHandshakeVault';
+import { hasBitcoinAgreement, loadAcceptedSwap, resolveSwapWalletId } from './swapHandshakeVault';
+import { saveBitcoinSwapApplication } from '../bitcoin/wallet/swapLifecycle';
 import { assertAgreementState } from 'leakswap-utils/dist/swapAgreement.js';
 import {
   checkAgreementTransaction,
@@ -85,15 +86,16 @@ export async function saveVerifiedLeakSwap(
   secret: string,
   origin?: string,
 ): Promise<{ appId: string }> {
+  if (await hasBitcoinAgreement(params.agreementDigest, secret)) {
+    if (params.settlementTxId || !origin)
+      throw new Error('Bitcoin swap settlements are recorded by their lifecycle approvals.');
+    await saveBitcoinSwapApplication(params.agreementDigest, params.appId, secret, origin);
+    return { appId: params.appId };
+  }
   const { settings, algod, genesisHash } = await chain();
   const { algoAddress } = await deriveActiveSeedAlgoAddressAtIndex(secret, 0);
   const walletId = await resolveSwapWalletId(params.agreementDigest, secret);
   if (walletId === null) throw new Error('Open the original Monero wallet first.');
-  const context = await loadMoneroCombinedContext(
-    { walletId, network: settings.monero.network, combinedAddress: params.combinedAddress },
-    secret,
-  );
-  if (!context) throw new Error('Compute and save the combined address before saving this swap.');
   const owner = await unlockMoneroWallet(secret, settings.monero.networkType, walletId);
   if (!owner) throw new Error('Original Monero wallet is unavailable.');
   if (params.settlementTxId) {
@@ -104,7 +106,6 @@ export async function saveVerifiedLeakSwap(
         record.algoAddress === algoAddress &&
         record.context.walletId === walletId &&
         record.context.network === settings.monero.network &&
-        record.context.combinedAddress === params.combinedAddress &&
         record.agreementDigest === params.agreementDigest,
     );
     if (records.length !== 1)
@@ -122,6 +123,23 @@ export async function saveVerifiedLeakSwap(
     );
     return { appId: params.appId };
   }
+  const { offer, acceptance } = await loadAcceptedSwap(params.agreementDigest, secret);
+  const ali = algoAddress === offer.payload.aliAlgoAddress;
+  const context = await loadMoneroCombinedContext(
+    {
+      walletId,
+      network: settings.monero.network,
+      combinedAddress: computeCombinedAddressWithPrivateAndPublic(
+        owner.privateSpendKey,
+        owner.privateViewKey,
+        ali ? acceptance.payload.xinPrivateViewKey : offer.payload.aliPrivateViewKey,
+        ali ? acceptance.payload.xinPublicSpendKey : offer.payload.aliPublicSpendKey,
+        settings.monero.networkType,
+      ).combinedAddress,
+    },
+    secret,
+  );
+  if (!context) throw new Error('Compute and save the combined address before saving this swap.');
   const app = await algod.getApplicationByID(BigInt(params.appId)).do();
   const state = app.params?.globalState ?? [];
   const value = (name: string) => {
@@ -148,12 +166,6 @@ export async function saveVerifiedLeakSwap(
   );
   if (agreement.offer.payload.algoGenesisHash !== genesisHash)
     throw new Error('Saved swap genesis does not match the agreement.');
-  const counterpartyView =
-    role === 'ali'
-      ? agreement.acceptance.payload.xinPrivateViewKey
-      : agreement.offer.payload.aliPrivateViewKey;
-  if (context.counterpartyPrivateViewKey !== counterpartyView)
-    throw new Error('Combined view key does not match the authenticated agreement.');
   const record: SwapRecord = {
     ...(origin ? { origin } : {}),
     version: 1,
