@@ -126,7 +126,15 @@ export function createLocalnetAsaPlugin(fixture) {
       const bitcoinHandshake = bitcoin && bitcoinHandshakes.has(path);
       const bitcoinDeploy = bitcoin && path === bitcoinDeployment;
       const bitcoinSettlement = bitcoin && path === bitcoinLifecycle;
-      if (bitcoin && !registry && !bitcoinHandshake && !bitcoinDeploy && !bitcoinSettlement)
+      if (
+        bitcoin &&
+        !registry &&
+        !bitcoinHandshake &&
+        !bitcoinDeploy &&
+        !bitcoinSettlement &&
+        path !== pageContract &&
+        path !== pageBudget
+      )
         return null;
       if (
         !registry &&
