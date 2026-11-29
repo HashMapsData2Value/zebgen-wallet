@@ -140,8 +140,8 @@ test(
     timeout: 180_000,
   },
   async () => {
-    const extension = new URL('../.output-bitcoin-swap-ui/chrome-mv3-dev', import.meta.url)
-      .pathname;
+    // Built by `npm run build:e2e`, the same extension the e2e-ui browser runs load.
+    const extension = new URL('../.output/chrome-mv3-e2e', import.meta.url).pathname;
     const directory = await mkdtemp(join(tmpdir(), 'bitcoin-approval-input-'));
     const contexts = [];
     const workers = [];
