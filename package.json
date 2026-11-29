@@ -33,9 +33,6 @@
     "test:bitcoin:localnet:regtest": "BITCOIN_LOCALNET_REGTEST=1 npm run test:bitcoin:localnet",
     "test:bitcoin:localnet:smoke": "BITCOIN_LOCALNET_SMOKE=1 npm run test:bitcoin:localnet",
     "test:bitcoin:swap-regtest": "node --experimental-transform-types --no-warnings --test tests/bitcoinSwapRegtest.mjs",
-    "test:bitcoin:swap-ui": "ZEBGEN_BUILD_OUT_DIR=.output-bitcoin-swap-ui wxt build --mode development && ZEBGEN_TEST_EXTENSION=.output-bitcoin-swap-ui/chrome-mv3-dev node --experimental-transform-types --no-warnings --test tests/bitcoinSwapUi.test.mjs",
-    "test:bitcoin:swap-ui:avm": "BITCOIN_UI_AVM=1 npm run test:bitcoin:swap-ui",
-    "test:bitcoin:swap-ui:regtest": "BITCOIN_UI_AVM=1 BITCOIN_UI_REGTEST=1 npm run test:bitcoin:swap-ui",
     "test:bitcoin:wallet-ui": "ZEBGEN_BUILD_OUT_DIR=.output-bitcoin-wallet-ui npm run build && ZEBGEN_TEST_CHROME_EXTENSION=.output-bitcoin-wallet-ui/chrome-mv3 node --experimental-transform-types --no-warnings --test tests/bitcoinWalletUi.mjs",
     "test:bitcoin:wallet-ui:firefox": "ZEBGEN_BUILD_OUT_DIR=.output-firefox-test npm run build:firefox && SE_AVOID_BROWSER_DOWNLOAD=true ZEBGEN_TEST_FIREFOX_EXTENSION=.output-firefox-test/firefox-mv2 node --test tests/bitcoinFirefoxUi.test.mjs",
     "build:e2e": "wxt build --mode e2e"

@@ -460,6 +460,12 @@ for (const asa of [false, true]) {
     const invite = await current.api.createBitcoinSwapInvite(terms, secret, origin);
     bitcoinHandshake.verifyBitcoinHandshake(invite.offer);
     assert.equal('link' in invite, false);
+    const inviteRecords = Object.keys(current.data).sort();
+    await assert.rejects(
+      current.api.acceptBitcoinSwapInvite(invite.capsule, secret, origin),
+      /does not match the active counterparty and network/,
+    );
+    assert.deepEqual(Object.keys(current.data).sort(), inviteRecords);
     current.select(1);
     const records = Object.keys(current.data).sort();
     await assert.rejects(

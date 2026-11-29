@@ -148,6 +148,13 @@ test('Bitcoin deployment review enforces exact native and ASA creator budgets wi
     const api = load('deploySwap');
     const request = { agreementDigest: params.agreementDigest, maxFeeMicroAlgos: '8000' };
     state.aliAlgoAmount = 100000n + 8000n + (asa ? 571000n : 385500n);
+    const holder = state.algoAddress;
+    state.algoAddress = algosdk.generateAccount().addr.toString();
+    await assert.rejects(
+      api.prepareBitcoinSwapDeployment(request, secret, site),
+      new RegExp(`Only the agreed ${asa ? 'ASA' : 'ALGO'} holder may deploy`),
+    );
+    state.algoAddress = holder;
     const prepared = await api.prepareBitcoinSwapDeployment(request, secret, site);
     assert.equal(prepared.reserved, false);
     assert.equal(algosdk.decodeUnsignedTransaction(prepared.unsigned).fee, 8000n);
@@ -614,7 +621,7 @@ function fixture({ asa = false, fundingMode = false } = {}) {
             do: async () => {
               state.simulations++;
               state.afterSimulation?.();
-              return { txnGroups: [{}] };
+              return { txnGroups: [{ failureMessage: state.simulationFailure }] };
             },
           }),
           pendingTransactionInformation: (txid) => ({
@@ -849,6 +856,51 @@ test('ASA initialization and funding survive lost responses, restart and expiry 
   assert.equal(state.algoBroadcasts.length, 2);
   assert.equal(state.shareUnlocks, 0);
   assert.equal(state.queries.length, 0);
+});
+
+test('Bitcoin deployment and funding simulation rejections never sign, reserve or broadcast', async () => {
+  const { state, params, load, loadFunding } = fixture({ fundingMode: true });
+  state.simulationFailure = 'fixture rejects';
+  const deploy = load('deploySwap');
+  const deployment = await deploy.prepareBitcoinSwapDeployment(
+    { agreementDigest: params.agreementDigest, maxFeeMicroAlgos: '8000' },
+    secret,
+    site,
+  );
+  await assert.rejects(
+    deploy.deployBitcoinSwap(deployment, secret, site),
+    /deployment simulation rejected: fixture rejects/,
+  );
+  const funding = loadFunding();
+  const payment = await funding.prepareBitcoinSwapFunding(
+    { agreementDigest: params.agreementDigest, maxFeeMicroAlgos: '2000' },
+    secret,
+    site,
+  );
+  await assert.rejects(
+    funding.fundBitcoinSwap(payment, secret, site),
+    /funding simulation rejected: fixture rejects/,
+  );
+  assert.equal(state.simulations, 2);
+  assert.equal(state.algoSignatures, 0);
+  assert.equal(state.algoBroadcasts.length, 0);
+  assert.deepEqual(state.data, {});
+});
+
+test('native funding survives a lost response, restart and expiry without a second deposit', async () => {
+  const { state, params, loadFunding } = fixture({ fundingMode: true });
+  const request = { agreementDigest: params.agreementDigest, maxFeeMicroAlgos: '2000' };
+  const payment = await loadFunding().prepareBitcoinSwapFunding(request, secret, site);
+  assert.equal(payment.phase, 'fund');
+  state.algoLoseResponse = true;
+  await assert.rejects(loadFunding().fundBitcoinSwap(payment, secret, site), /uncertain/);
+  state.round += 30n;
+  const resumed = await loadFunding().prepareBitcoinSwapFunding(request, secret, site);
+  assert.deepEqual(Array.from(resumed.unsigned, hex), Array.from(payment.unsigned, hex));
+  assert.equal((await loadFunding().fundBitcoinSwap(resumed, secret, site)).phase, 'fund');
+  assert.equal(state.algoSignatures, 1);
+  assert.equal(state.algoBroadcasts.length, 1);
+  assert.equal(state.shareUnlocks, 0);
 });
 
 test('ASA funding approval distinguishes initialization reserve from the asset deposit and reports exact ALGO debit', async () => {
