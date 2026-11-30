@@ -189,10 +189,10 @@ function harness() {
 
 test('saved BTC listing returns only the trusted site and active identity without unlocking private shares', async () => {
   const vault = harness();
-  const result = await vault.invoke('listBitcoinSwaps', {});
+  const result = await vault.invoke('listSavedSwaps', { chain: 'BTC' });
   assert.equal(result.swaps.length, 1);
   assert.equal(result.swaps[0], vault.bitcoinInventory[0]);
-  const beta = await vault.invoke('listBitcoinSwaps', {}, 'https://beta.leakswap.com');
+  const beta = await vault.invoke('listSavedSwaps', { chain: 'BTC' }, 'https://beta.leakswap.com');
   assert.equal(beta.swaps.length, 1);
   assert.equal(beta.swaps[0], vault.bitcoinInventory[1]);
   assert.equal(vault.unlocked.length, 0);
@@ -206,7 +206,7 @@ test('invite, acceptance and saved swaps receive the trusted request origin, not
   await vault.invoke('createSwapInvite', params, origin);
   await vault.invoke('acceptSwapInvite', params, origin);
   await vault.invoke('saveLeakSwap', params, origin);
-  await vault.invoke('listLeakSwaps', params, origin);
+  await vault.invoke('listSavedSwaps', { ...params, chain: 'XMR' }, origin);
   assert.deepEqual(vault.origins, [
     ['invite', origin],
     ['accept', origin],

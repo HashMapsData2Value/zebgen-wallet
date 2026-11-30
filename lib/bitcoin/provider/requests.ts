@@ -11,7 +11,6 @@ export type BitcoinInviteTerms = Pick<
 >;
 
 export type BitcoinRequestType =
-  | 'listBitcoinSwaps'
   | 'createBitcoinSwapInvite'
   | 'acceptBitcoinSwapInvite'
   | 'confirmBitcoinSwapAcceptance'
@@ -21,7 +20,6 @@ export type BitcoinRequestType =
 
 export function isBitcoinRequestType(type: unknown): type is BitcoinRequestType {
   return (
-    type === 'listBitcoinSwaps' ||
     type === 'createBitcoinSwapInvite' ||
     type === 'acceptBitcoinSwapInvite' ||
     type === 'confirmBitcoinSwapAcceptance' ||
@@ -35,10 +33,6 @@ export function validateBitcoinProviderRequest(type: BitcoinRequestType, value: 
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new Error('Invalid Bitcoin request.');
   const input = value as Record<string, unknown>;
-  if (type === 'listBitcoinSwaps') {
-    if (Object.keys(input).length) throw new Error('Invalid saved Bitcoin swap request.');
-    return;
-  }
   if (type === 'manageBitcoinSwap') {
     const keys = [
       'action',

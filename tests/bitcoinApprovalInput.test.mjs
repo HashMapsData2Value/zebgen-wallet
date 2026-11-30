@@ -172,8 +172,8 @@ test(
                   ok: true,
                   request: {
                     id: message.id,
-                    type: 'listBitcoinSwaps',
-                    params: {},
+                    type: 'listSavedSwaps',
+                    params: { chain: 'BTC' },
                     origin: 'http://127.0.0.1',
                     tabId: 1,
                     createdAt: Date.now(),

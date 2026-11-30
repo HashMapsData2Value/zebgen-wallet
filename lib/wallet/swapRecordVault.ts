@@ -434,6 +434,8 @@ export async function listVerifiedLeakSwaps(
       }
     }
     swaps.push({
+      chain: 'XMR',
+      agreementDigest: record.agreementDigest,
       ...(record.origin ? { origin: record.origin } : {}),
       appId: record.appId,
       appAddress: record.appAddress,

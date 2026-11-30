@@ -470,7 +470,6 @@ function ExternalRequestApp({ requestId }: ExternalRequestAppProps) {
           />
         ) : null}
         {isBitcoinRequestType(pending.type) &&
-        pending.type !== 'listBitcoinSwaps' &&
         pending.type !== 'deployBitcoinSwap' &&
         pending.type !== 'manageBitcoinSwap' &&
         pending.type !== 'fundBitcoinSwap' ? (
@@ -596,17 +595,11 @@ function ExternalRequestApp({ requestId }: ExternalRequestAppProps) {
             })()}
           </div>
         ) : null}
-        {pending.type === 'listBitcoinSwaps' ? (
+        {pending.type === 'listSavedSwaps' ? (
           <p className="privacy-notice">
-            Share saved Bitcoin swap addresses, signed terms and recovery status for this site and
-            connected Algorand account. Private shares stay in Zebgen. No node queries, signatures
-            or transfers.
-          </p>
-        ) : null}
-        {pending.type === 'listLeakSwaps' ? (
-          <p className="privacy-notice">
-            Shares saved swap identities and private view keys with this page. Private spend keys
-            are not shared.
+            {savedSwapChain(pending) === 'BTC'
+              ? 'Share saved Bitcoin swap addresses, signed terms and recovery status for this site and connected Algorand account. Private shares stay in Zebgen. No node queries, signatures or transfers.'
+              : 'Shares saved swap identities and private view keys with this page. Private spend keys are not shared.'}
           </p>
         ) : null}
         {pending.type === 'saveLeakSwap' &&
@@ -952,8 +945,8 @@ async function computeResult(
 
   if (pending.type === 'saveLeakSwap')
     return saveVerifiedLeakSwap(pending.params as ZebgenSaveLeakSwapParams, secret, pending.origin);
-  if (pending.type === 'listLeakSwaps') return listVerifiedLeakSwaps(secret, pending.origin);
-  if (pending.type === 'listBitcoinSwaps') {
+  if (pending.type === 'listSavedSwaps') {
+    if (savedSwapChain(pending) === 'XMR') return listVerifiedLeakSwaps(secret, pending.origin);
     const { algoAddress } = await deriveActiveSeedAlgoAddressAtIndex(secret, 0);
     const swaps = (await listSavedBitcoinSwaps(secret)).filter(
       (swap) => swap.origin === pending.origin && swap.algoAddress === algoAddress,
@@ -1048,6 +1041,9 @@ const SETTLEMENT_COPY: Record<
   },
 };
 
+const savedSwapChain = (pending: PendingZebgenRequest) =>
+  (pending.params as { chain: 'XMR' | 'BTC' }).chain;
+
 function describeRequest(pending: PendingZebgenRequest): string {
   switch (pending.type) {
     case 'connect':
@@ -1068,10 +1064,10 @@ function describeRequest(pending: PendingZebgenRequest): string {
       return 'Deposit Monero for Accepted LeakSwap';
     case 'settleLeakSwap':
       return SETTLEMENT_COPY[(pending.params as SettleLeakSwapParams).action].title;
-    case 'listLeakSwaps':
-      return 'Share Saved LeakSwaps';
-    case 'listBitcoinSwaps':
-      return 'Share Saved Bitcoin Swaps';
+    case 'listSavedSwaps':
+      return savedSwapChain(pending) === 'BTC'
+        ? 'Share Saved Bitcoin Swaps'
+        : 'Share Saved LeakSwaps';
     case 'recoverLeakSwapMonero':
       return 'Claim XMR: Recover Saved Swap Wallet';
     case 'createSwapInvite':

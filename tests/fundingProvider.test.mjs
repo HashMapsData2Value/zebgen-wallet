@@ -248,7 +248,18 @@ test('provider gate recognizes existing operations and rejects unknown requests'
 
 test('swap persistence provider rejects malformed identities before approval', () => {
   const saved = { agreementDigest: 'a'.repeat(64) };
-  assert.doesNotThrow(() => validateProviderRequest('listLeakSwaps', {}));
+  for (const chain of ['XMR', 'BTC'])
+    assert.doesNotThrow(() => validateProviderRequest('listSavedSwaps', { chain }));
+  for (const input of [
+    undefined,
+    null,
+    [],
+    {},
+    { chain: 'ETH' },
+    { chain: 'BTC', origin: 'https://hostile' },
+    { chain: 'BTC', algoAddress: 'other' },
+  ])
+    assert.throws(() => validateProviderRequest('listSavedSwaps', input), /saved swap request/);
   assert.doesNotThrow(() => validateProviderRequest('saveLeakSwap', { ...saved, appId: '123' }));
   for (const agreementDigest of [undefined, 'a'.repeat(63)])
     assert.throws(

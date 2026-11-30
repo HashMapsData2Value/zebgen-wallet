@@ -15,6 +15,7 @@ import {
 } from '../swapLifecycle';
 
 export interface SavedBitcoinSwap {
+  chain: 'BTC';
   agreement: BitcoinSwapAgreement;
   agreementDigest: string;
   algoAddress: string;
@@ -92,6 +93,7 @@ export async function listSavedBitcoinSwaps(secret: string): Promise<SavedBitcoi
       );
     }
     rows.push({
+      chain: 'BTC',
       agreement,
       agreementDigest: match[3],
       algoAddress: match[2],

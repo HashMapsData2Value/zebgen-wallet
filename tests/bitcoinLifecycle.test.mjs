@@ -28,20 +28,6 @@ import * as funding from '../lib/bitcoin/funding.ts';
 import * as deployment from '../lib/bitcoin/deployment.ts';
 import { validateBitcoinProviderRequest } from '../lib/bitcoin/provider/requests.ts';
 
-test('saved BTC provider listing accepts no address, network, recipient or private-key parameters', () => {
-  assert.doesNotThrow(() => validateBitcoinProviderRequest('listBitcoinSwaps', {}));
-  for (const input of [
-    undefined,
-    null,
-    [],
-    { origin: site },
-    { recipient: 'hostile' },
-    { privateKey: 'secret' },
-    { endpoint: 'https://hostile' },
-    { algoAddress: 'other' },
-  ])
-    assert.throws(() => validateBitcoinProviderRequest('listBitcoinSwaps', input));
-});
 import { exportSwapBackup, restoreSwapBackup } from '../lib/wallet/swapBackup.ts';
 
 const require = createRequire(import.meta.url);

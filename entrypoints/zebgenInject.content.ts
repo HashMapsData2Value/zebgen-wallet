@@ -73,7 +73,7 @@ export default defineContentScript({
       depositLeakSwapMonero: (params) => request('depositLeakSwapMonero', params),
       settleLeakSwap: (params) => request('settleLeakSwap', params),
       recoverLeakSwapMonero: (params) => request('recoverLeakSwapMonero', params),
-      listLeakSwaps: () => request('listLeakSwaps'),
+      listSavedSwaps: (params) => request('listSavedSwaps', params),
       createSwapInvite: (params) => request('createSwapInvite', params),
       createBitcoinSwapInvite: (params) => request('createBitcoinSwapInvite', params),
       acceptBitcoinSwapInvite: (params) => request('acceptBitcoinSwapInvite', params),
@@ -81,7 +81,6 @@ export default defineContentScript({
       deployBitcoinSwap: (params) => request('deployBitcoinSwap', params),
       fundBitcoinSwap: (params) => request('fundBitcoinSwap', params),
       manageBitcoinSwap: (params) => request('manageBitcoinSwap', params),
-      listBitcoinSwaps: () => request('listBitcoinSwaps', {}),
       acceptSwapInvite: (params) => request('acceptSwapInvite', params),
       confirmSwapAcceptance: (params) => request('confirmSwapAcceptance', params),
       signAlgorandTransactions: (params) => request('signAlgorandTransactions', params),
@@ -99,9 +98,6 @@ export default defineContentScript({
 
 interface ZebgenProvider {
   isZebgen: true;
-  listBitcoinSwaps: () => Promise<{
-    swaps: import('../lib/bitcoin/wallet/swapInventory').SavedBitcoinSwap[];
-  }>;
   manageBitcoinSwap: (
     params: import('../lib/bitcoin/wallet/swapLifecycle').BitcoinLifecycleParams,
   ) => Promise<import('../lib/bitcoin/wallet/swapLifecycle').BitcoinLifecycleResult>;
@@ -150,7 +146,9 @@ interface ZebgenProvider {
   settleLeakSwap: (
     params: import('../lib/wallet/settleLeakSwap').SettleLeakSwapParams,
   ) => Promise<import('../lib/wallet/settleLeakSwap').SettleLeakSwapResult>;
-  listLeakSwaps: () => Promise<{ swaps: ZebgenSavedLeakSwap[] }>;
+  listSavedSwaps: (params: { chain: 'XMR' | 'BTC' }) => Promise<{
+    swaps: (ZebgenSavedLeakSwap | import('../lib/bitcoin/wallet/swapInventory').SavedBitcoinSwap)[];
+  }>;
   recoverLeakSwapMonero: (
     params: import('../lib/wallet/recoverLeakSwap').RecoverLeakSwapParams,
   ) => Promise<import('../lib/wallet/recoverLeakSwap').RecoverLeakSwapResult>;

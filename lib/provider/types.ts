@@ -16,7 +16,7 @@ export type ZebgenRequestType =
   | 'depositLeakSwapMonero'
   | 'settleLeakSwap'
   | 'recoverLeakSwapMonero'
-  | 'listLeakSwaps'
+  | 'listSavedSwaps'
   | 'createSwapInvite'
   | 'acceptSwapInvite'
   | 'confirmSwapAcceptance'
@@ -51,6 +51,8 @@ export interface ZebgenDepositLeakSwapMoneroResult {
 }
 
 export interface ZebgenSavedLeakSwap {
+  chain: 'XMR';
+  agreementDigest: string;
   moneroRecovered?: boolean;
   origin?: string;
   createdRound: number;

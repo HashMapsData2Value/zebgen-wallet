@@ -148,7 +148,7 @@ test('requests that would expose normal Monero keys require a dedicated agreemen
     assert.throws(() => assertAgreementBound(type, null), /saved swap agreement/, type);
     assert.doesNotThrow(() => assertAgreementBound(type, { agreementDigest: digest }), type);
   }
-  for (const type of ['signAlgorandTransactions', 'connect', 'listLeakSwaps']) {
+  for (const type of ['signAlgorandTransactions', 'connect', 'listSavedSwaps']) {
     assert.doesNotThrow(() => assertAgreementBound(type, {}), type);
   }
 });

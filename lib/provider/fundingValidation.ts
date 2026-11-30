@@ -12,7 +12,7 @@ const REQUEST_TYPES = new Set([
   'scanCombinedMoneroFunding',
   'signAlgorandTransactions',
   'saveLeakSwap',
-  'listLeakSwaps',
+  'listSavedSwaps',
   'depositLeakSwapMonero',
   'recoverLeakSwapMonero',
   'settleLeakSwap',
@@ -46,6 +46,13 @@ export function validateProviderRequest(type: unknown, params: unknown): void {
       throw new Error('Invalid connection chain selection.');
     }
   }
+  if (
+    type === 'listSavedSwaps' &&
+    (!params ||
+      Object.keys(params).join(',') !== 'chain' ||
+      !['XMR', 'BTC'].includes((params as { chain?: unknown }).chain as string))
+  )
+    throw new Error('Invalid saved swap request.');
   if (type === 'scanCombinedMoneroFunding') validateFundingParams(params);
   if (type === 'settleLeakSwap') {
     const input = params as Record<string, unknown> | null;
