@@ -14,7 +14,6 @@ export type BitcoinRequestType =
   | 'createBitcoinSwapInvite'
   | 'acceptBitcoinSwapInvite'
   | 'confirmBitcoinSwapAcceptance'
-  | 'deployBitcoinSwap'
   | 'fundBitcoinSwap'
   | 'manageBitcoinSwap';
 
@@ -23,7 +22,6 @@ export function isBitcoinRequestType(type: unknown): type is BitcoinRequestType 
     type === 'createBitcoinSwapInvite' ||
     type === 'acceptBitcoinSwapInvite' ||
     type === 'confirmBitcoinSwapAcceptance' ||
-    type === 'deployBitcoinSwap' ||
     type === 'fundBitcoinSwap' ||
     type === 'manageBitcoinSwap'
   );
@@ -78,7 +76,7 @@ export function validateBitcoinProviderRequest(type: BitcoinRequestType, value: 
       throw new Error('Invalid Bitcoin lifecycle request.');
     return;
   }
-  if (type === 'deployBitcoinSwap' || type === 'fundBitcoinSwap') {
+  if (type === 'fundBitcoinSwap') {
     if (
       Object.keys(input).sort().join(',') !== 'agreementDigest,maxFeeMicroAlgos' ||
       typeof input.agreementDigest !== 'string' ||

@@ -95,11 +95,11 @@ function harness() {
   };
   const modules = {
     './bitcoin/BitcoinHandshakeReview': {},
-    './bitcoin/BitcoinDeploymentReview': {},
+    './DeploymentReview': {},
     './bitcoin/BitcoinFundingReview': {},
     './bitcoin/BitcoinLifecycleReview': {},
     './bitcoin/BitcoinFeeRateInput': {},
-    '../../lib/bitcoin/wallet/deploySwap': {},
+    '../../lib/swap/deploySwap': {},
     '../../lib/bitcoin/wallet/fundSwap': {},
     '../../lib/bitcoin/wallet/swapLifecycle': {},
     '../../lib/bitcoin/wallet/swapInventory': {

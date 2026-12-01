@@ -91,8 +91,7 @@ function fixture() {
             },
           };
         if (name.endsWith('/fundingValidation')) return { validateProviderRequest: () => {} };
-        if (name.endsWith('/bitcoin/deployment'))
-          return { rejectGenericBitcoinDeployment: () => {} };
+        if (name.endsWith('/swap/deployment')) return { rejectGenericDeployment: () => {} };
         if (name.endsWith('/bitcoin/wallet/walletVault'))
           return {
             listBitcoinWallets: async () => ({

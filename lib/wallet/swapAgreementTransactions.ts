@@ -1,13 +1,10 @@
 import algosdk from 'algosdk';
-import { bytesToHex } from '@noble/hashes/utils.js';
 import {
-  assertAgreementState,
   assertAgreementFunding,
   assertAgreementAssetFunding,
   type SwapAgreement,
 } from 'leakswap-utils/dist/swapAgreement.js';
 import { bytesToBase64 } from '../provider/base64.ts';
-import { assertRoundDeadlines } from 'leakswap-utils/dist/swapTiming.js';
 
 // LeakSwap's own calls cost at most 8000 microAlgos; anything near an account balance is a fee-drain attempt.
 export const MAX_SIGNED_FEE_MICROALGOS = 20_000n;
@@ -103,7 +100,6 @@ export function assertSafeSigningRequest(
 export function checkAgreementTransaction(
   txn: algosdk.Transaction,
   agreement: SwapAgreement,
-  moneroNetwork: string,
 ): void {
   if (txn.rekeyTo || txn.payment?.closeRemainderTo)
     throw new Error('Agreement transactions cannot rekey or close accounts.');
@@ -111,50 +107,6 @@ export function checkAgreementTransaction(
     bytesToBase64(txn.genesisHash ?? new Uint8Array()) !== agreement.offer.payload.algoGenesisHash
   )
     throw new Error('Agreement transaction network mismatch.');
-  const app = txn.applicationCall;
-  if (!app || app.appIndex !== 0n) return;
-  assertRoundDeadlines(agreement.offer.payload);
-  const args = app.appArgs.map((bytes) => new Uint8Array(bytes));
-  const offer = agreement.offer.payload;
-  const asa = 'asset' in offer;
-  const selector = algosdk.ABIMethod.fromSignature(
-    asa
-      ? 'createApplication(byte[],account,byte[],uint64,uint64,asset,uint64)void'
-      : 'createApplication(byte[],account,byte[],uint64,uint64)void',
-  ).getSelector();
-  if (app.appArgs.length !== (asa ? 8 : 6) || bytesToHex(app.appArgs[0]) !== bytesToHex(selector))
-    throw new Error('Unexpected agreement deployment method.');
-  const accountIndex = Number(algosdk.ABIType.from('uint8').decode(args[2]));
-  const xinAddress =
-    accountIndex === 0 ? txn.sender.toString() : app.accounts[accountIndex - 1]?.toString();
-  assertAgreementState(agreement, {
-    deadlineUnit: 'round',
-    genesisHash: bytesToBase64(txn.genesisHash!),
-    moneroNetwork,
-    aliAddress: txn.sender.toString(),
-    xinAddress: xinAddress ?? '',
-    aliPublicSpendKey: bytesToHex(
-      Uint8Array.from(algosdk.ABIType.from('byte[]').decode(args[1]) as number[]),
-    ),
-    xinPublicSpendKey: bytesToHex(
-      Uint8Array.from(algosdk.ABIType.from('byte[]').decode(args[3]) as number[]),
-    ),
-    t0: Number(algosdk.ABIType.from('uint64').decode(args[4])),
-    t1: Number(algosdk.ABIType.from('uint64').decode(args[5])),
-    ...(asa
-      ? {
-          contract: 'asa' as const,
-          asset: {
-            id:
-              app.foreignAssets[
-                Number(algosdk.ABIType.from('uint8').decode(args[6]))
-              ]?.toString() ?? '',
-            amount: algosdk.ABIType.from('uint64').decode(args[7]).toString(),
-            decimals: offer.asset.decimals,
-          },
-        }
-      : {}),
-  });
 }
 
 export function checkAgreementEscrowPayment(

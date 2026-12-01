@@ -13,6 +13,7 @@ export type ZebgenRequestType =
   | 'computeCombinedMoneroAddress'
   | 'scanCombinedMoneroFunding'
   | 'saveLeakSwap'
+  | 'deploySwap'
   | 'depositLeakSwapMonero'
   | 'settleLeakSwap'
   | 'recoverLeakSwapMonero'

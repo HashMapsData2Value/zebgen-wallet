@@ -78,7 +78,7 @@ export default defineContentScript({
       createBitcoinSwapInvite: (params) => request('createBitcoinSwapInvite', params),
       acceptBitcoinSwapInvite: (params) => request('acceptBitcoinSwapInvite', params),
       confirmBitcoinSwapAcceptance: (params) => request('confirmBitcoinSwapAcceptance', params),
-      deployBitcoinSwap: (params) => request('deployBitcoinSwap', params),
+      deploySwap: (params) => request('deploySwap', params),
       fundBitcoinSwap: (params) => request('fundBitcoinSwap', params),
       manageBitcoinSwap: (params) => request('manageBitcoinSwap', params),
       acceptSwapInvite: (params) => request('acceptSwapInvite', params),
@@ -101,9 +101,9 @@ interface ZebgenProvider {
   manageBitcoinSwap: (
     params: import('../lib/bitcoin/wallet/swapLifecycle').BitcoinLifecycleParams,
   ) => Promise<import('../lib/bitcoin/wallet/swapLifecycle').BitcoinLifecycleResult>;
-  deployBitcoinSwap: (
-    params: import('../lib/bitcoin/wallet/deploySwap').BitcoinDeploymentParams,
-  ) => Promise<import('../lib/bitcoin/wallet/deploySwap').BitcoinDeploymentReceipt>;
+  deploySwap: (
+    params: import('../lib/swap/deploySwap').DeploySwapParams,
+  ) => Promise<import('../lib/swap/deploySwap').DeploySwapReceipt>;
   fundBitcoinSwap: (
     params: import('../lib/bitcoin/wallet/fundSwap').BitcoinFundingParams,
   ) => Promise<import('../lib/bitcoin/wallet/fundSwap').BitcoinFundingReceipt>;

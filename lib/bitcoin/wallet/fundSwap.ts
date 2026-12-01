@@ -10,7 +10,7 @@ import {
   signRawTransactions,
 } from '../../algorand/wallet/algoWallet';
 import { openRecord, sealRecord } from '../../wallet/seedVault';
-import { loadConfirmedBitcoinDeployment } from './deploySwap';
+import { loadConfirmedDeployment } from '../../swap/deploySwap';
 import { assertBitcoinSwapApplication } from '../deployment';
 import {
   assertBitcoinFundingJournal,
@@ -75,7 +75,10 @@ async function context(params: BitcoinFundingParams, secret: string, origin: str
     BigInt(params.maxFeeMicroAlgos) > 1_000_000n
   )
     throw new Error('Invalid Bitcoin escrow funding request.');
-  return loadConfirmedBitcoinDeployment(params.agreementDigest, secret, swapOrigin(origin));
+  const owner = await loadConfirmedDeployment(params.agreementDigest, secret, swapOrigin(origin));
+  if (owner.terms.chain.symbol !== 'BTC')
+    throw new Error('Invalid Bitcoin escrow funding request.');
+  return { ...owner, agreement: owner.agreement as BitcoinSwapAgreement };
 }
 
 async function confirmedRound(

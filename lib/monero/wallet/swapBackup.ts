@@ -9,6 +9,7 @@ export const moneroSwapBackupAdapter: SwapBackupAdapter = {
     'leakswapSettlementEvidence:',
     'signedAlgoTransaction:',
     'leakswapAgreementUse:',
+    'leakswapDeployment:',
     'leakSwapDepositAttempt:',
     'moneroOutgoingActivity:',
     'leakswapSingleUseKey:',

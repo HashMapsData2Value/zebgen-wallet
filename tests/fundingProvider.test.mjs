@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import algosdk from 'algosdk';
 import bitcoinArtifact from '../lib/bitcoin/contracts/NativeLeakSwap.json' with { type: 'json' };
-import { rejectGenericBitcoinDeployment } from '../lib/bitcoin/deployment.ts';
+import { rejectGenericDeployment } from '../lib/swap/deployment.ts';
 
 import {
   fundingRestoreHeight,
@@ -39,9 +39,9 @@ test('connection chain scopes accept supported chains only and reject account ov
     assert.throws(() => validateProviderRequest('connect', value));
 });
 
-test('Bitcoin deployment accepts only a saved agreement digest and an explicit bounded fee', () => {
+test('swap deployment accepts only a saved agreement digest and an explicit bounded fee', () => {
   const request = { agreementDigest: 'ab'.repeat(32), maxFeeMicroAlgos: '8000' };
-  assert.doesNotThrow(() => validateProviderRequest('deployBitcoinSwap', request));
+  assert.doesNotThrow(() => validateProviderRequest('deploySwap', request));
   for (const value of [
     null,
     [],
@@ -54,10 +54,10 @@ test('Bitcoin deployment accepts only a saved agreement digest and an explicit b
       maxFeeMicroAlgos,
     })),
   ])
-    assert.throws(() => validateProviderRequest('deployBitcoinSwap', value));
+    assert.throws(() => validateProviderRequest('deploySwap', value));
 });
 
-test('generic Algorand signing cannot bypass the Bitcoin deployment approval and journal', () => {
+test('generic Algorand signing cannot bypass the swap deployment approval and journal', () => {
   const funding = { agreementDigest: 'ab'.repeat(32), maxFeeMicroAlgos: '2000' };
   assert.doesNotThrow(() => validateProviderRequest('fundBitcoinSwap', funding));
   for (const value of [
@@ -97,8 +97,8 @@ test('generic Algorand signing cannot bypass the Bitcoin deployment approval and
   const txns = [Buffer.from(creation.toByte()).toString('base64')];
   for (const agreementDigest of [undefined, 'ab'.repeat(32)])
     assert.throws(
-      () => rejectGenericBitcoinDeployment({ txns, indexesToSign: [0], agreementDigest }),
-      /requires deployBitcoinSwap/,
+      () => rejectGenericDeployment({ txns, indexesToSign: [0], agreementDigest }),
+      /requires deploySwap/,
     );
   const payment = algosdk.makePaymentTxnWithSuggestedParamsFromObject({
     sender,
@@ -113,7 +113,7 @@ test('generic Algorand signing cannot bypass the Bitcoin deployment approval and
     }),
   );
   assert.doesNotThrow(() =>
-    rejectGenericBitcoinDeployment({
+    rejectGenericDeployment({
       txns: [Buffer.from(payment.toByte()).toString('base64')],
       indexesToSign: [0],
     }),

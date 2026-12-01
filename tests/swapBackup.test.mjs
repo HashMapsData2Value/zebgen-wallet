@@ -7,7 +7,7 @@ import { swapBackupAdapters } from '../lib/chains/backupAdapters.ts';
 import { bitcoinSwapBackupAdapter } from '../lib/bitcoin/wallet/swapBackup.ts';
 import { moneroSwapBackupAdapter } from '../lib/monero/wallet/swapBackup.ts';
 import algosdk from 'algosdk';
-import { buildBitcoinSwapDeployment } from '../lib/bitcoin/deployment.ts';
+import { bitcoinDeployTerms, buildSwapDeployment } from '../lib/swap/deployment.ts';
 import { buildBitcoinSwapFunding } from '../lib/bitcoin/funding.ts';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import {
@@ -198,8 +198,8 @@ for (const asa of [false, true])
       ).toString('hex'),
     };
     const agreement = { offer: fixture.handshakeRecord.offer, acceptance };
-    const transaction = buildBitcoinSwapDeployment(
-      agreement,
+    const transaction = buildSwapDeployment(
+      bitcoinDeployTerms(agreement),
       {
         minFee: 1000n,
         fee: 0n,

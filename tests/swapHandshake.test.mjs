@@ -17,15 +17,15 @@ import {
 } from '../lib/bitcoin/funding.ts';
 import nativeArtifact from '../lib/bitcoin/contracts/NativeLeakSwap.json' with { type: 'json' };
 import asaArtifact from '../lib/bitcoin/contracts/AsaLeakSwap.json' with { type: 'json' };
+import { assertBitcoinSwapApplication } from '../lib/bitcoin/deployment.ts';
 import {
-  buildBitcoinSwapDeployment,
-  bitcoinDeploymentCreatorReserve,
-  assertBitcoinDeploymentTransaction,
-  assertBitcoinDeploymentPrograms,
-  assertBitcoinSwapApplication,
-  assertBitcoinDeploymentJournal,
-  rejectGenericBitcoinDeployment,
-} from '../lib/bitcoin/deployment.ts';
+  assertDeploymentJournal,
+  assertDeploymentTransaction,
+  bitcoinDeployTerms,
+  buildSwapDeployment,
+  deploymentCreatorReserve,
+  rejectGenericDeployment,
+} from '../lib/swap/deployment.ts';
 import { fromSeed, KeyContext, XHDWalletAPI, Encoding } from '@algorandfoundation/xhd-wallet-api';
 import {
   signCanonicalSwapHandshake,
@@ -253,10 +253,10 @@ test('wallet XHD BTC identity signatures verify complete ALGO and ASA agreements
         genesisHash: Buffer.from(payload.algoGenesisHash, 'base64'),
         genesisID: 'testnet-v1.0',
       };
-      const transaction = buildBitcoinSwapDeployment(agreement, params, 100, 8000n);
+      const transaction = buildSwapDeployment(bitcoinDeployTerms(agreement), params, 100, 8000n);
       const contract = asa ? asaArtifact : nativeArtifact;
       assert.equal(
-        bitcoinDeploymentCreatorReserve(agreement.offer.payload.escrow.contract),
+        deploymentCreatorReserve(bitcoinDeployTerms(agreement).artifact),
         asa ? 571000n : 385500n,
       );
       if (asa) {
@@ -335,7 +335,7 @@ test('wallet XHD BTC identity signatures verify complete ALGO and ASA agreements
             assert.throws(() => assertBitcoinSwapFunding(copy, agreement, 123n, 3000n, phase));
           }
         }
-        assertBitcoinDeploymentTransaction(transaction, agreement, 8000n);
+        assertDeploymentTransaction(transaction, bitcoinDeployTerms(agreement), 8000n);
         const call = transaction.applicationCall;
         assert.deepEqual(
           call.approvalProgram,
@@ -344,11 +344,6 @@ test('wallet XHD BTC identity signatures verify complete ALGO and ASA agreements
         assert.equal(call.extraPages, 1);
         assert.deepEqual(call.foreignAssets, [10458941n]);
         assert.equal(algosdk.ABIType.from('uint64').decode(call.appArgs.at(-1)), 1000000n);
-        assertBitcoinDeploymentPrograms(call.approvalProgram, call.clearProgram, 'asa-secp256k1');
-        assert.throws(
-          () => assertBitcoinDeploymentPrograms(call.approvalProgram, call.clearProgram),
-          /agreed bundled/,
-        );
         for (const mutate of [
           (altered) => {
             altered.applicationCall.foreignAssets[0]++;
@@ -368,7 +363,9 @@ test('wallet XHD BTC identity signatures verify complete ALGO and ASA agreements
         ]) {
           const altered = algosdk.decodeUnsignedTransaction(transaction.toByte());
           mutate(altered);
-          assert.throws(() => assertBitcoinDeploymentTransaction(altered, agreement, 8000n));
+          assert.throws(() =>
+            assertDeploymentTransaction(altered, bitcoinDeployTerms(agreement), 8000n),
+          );
         }
       } else {
         for (const fixture of nativeArtifact.sponsor.fixtures) {
@@ -434,12 +431,7 @@ test('wallet XHD BTC identity signatures verify complete ALGO and ASA agreements
       assert.equal(transaction.sender.toString(), aliAddress);
       assert.equal(transaction.fee, 8000n);
       assert.equal(transaction.lastValid, 120n);
-      assertBitcoinDeploymentTransaction(transaction, agreement, 8000n);
-      assertBitcoinDeploymentPrograms(
-        transaction.applicationCall.approvalProgram,
-        transaction.applicationCall.clearProgram,
-        payload.escrow.contract,
-      );
+      assertDeploymentTransaction(transaction, bitcoinDeployTerms(agreement), 8000n);
       assert.equal(
         new algosdk.ABIUintType(64).decode(transaction.applicationCall.appArgs[4]),
         1000n,
@@ -563,7 +555,9 @@ test('wallet XHD BTC identity signatures verify complete ALGO and ASA agreements
         [{ ...params, genesisHash: new Uint8Array(32) }, 100, 8000n],
         [{ ...params, minFee: 2000n }, 100, 8000n],
       ])
-        assert.throws(() => buildBitcoinSwapDeployment(agreement, parameters, round, maxFee));
+        assert.throws(() =>
+          buildSwapDeployment(bitcoinDeployTerms(agreement), parameters, round, maxFee),
+        );
       for (const mutate of [
         (copy) => {
           copy.rekeyTo = algosdk.generateAccount().addr;
@@ -583,7 +577,9 @@ test('wallet XHD BTC identity signatures verify complete ALGO and ASA agreements
       ]) {
         const copy = algosdk.decodeUnsignedTransaction(transaction.toByte());
         mutate(copy);
-        assert.throws(() => assertBitcoinDeploymentTransaction(copy, agreement, 8000n));
+        assert.throws(() =>
+          assertDeploymentTransaction(copy, bitcoinDeployTerms(agreement), 8000n),
+        );
       }
       const journal = {
         version: 1,
@@ -594,14 +590,19 @@ test('wallet XHD BTC identity signatures verify complete ALGO and ASA agreements
         unsigned: Buffer.from(transaction.toByte()).toString('base64'),
       };
       assert.equal(
-        assertBitcoinDeploymentJournal(journal, agreement, journal.origin, 8000n).txID(),
+        assertDeploymentJournal(
+          journal,
+          bitcoinDeployTerms(agreement),
+          journal.origin,
+          8000n,
+        ).txID(),
         transaction.txID(),
       );
       assert.throws(
         () =>
-          assertBitcoinDeploymentJournal(
+          assertDeploymentJournal(
             { ...journal, origin: 'http://127.0.0.1:5290' },
-            agreement,
+            bitcoinDeployTerms(agreement),
             journal.origin,
             8000n,
           ),
@@ -609,21 +610,21 @@ test('wallet XHD BTC identity signatures verify complete ALGO and ASA agreements
       );
       assert.throws(
         () =>
-          assertBitcoinDeploymentJournal(
+          assertDeploymentJournal(
             {
               ...journal,
               signed: Buffer.from(transaction.signTxn(algosdk.generateAccount().sk)).toString(
                 'base64',
               ),
             },
-            agreement,
+            bitcoinDeployTerms(agreement),
             journal.origin,
             8000n,
           ),
-        /Signed Bitcoin deployment/,
+        /Signed deployment journal/,
       );
       assert.throws(
-        () => rejectGenericBitcoinDeployment({ txns: [journal.unsigned] }),
+        () => rejectGenericDeployment({ txns: [journal.unsigned] }),
         /wallet-owned agreement review/,
       );
       const message = { kind: invite.kind, payload, possessionProof: invite.possessionProof };

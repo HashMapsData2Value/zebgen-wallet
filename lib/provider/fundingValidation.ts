@@ -12,6 +12,7 @@ const REQUEST_TYPES = new Set([
   'scanCombinedMoneroFunding',
   'signAlgorandTransactions',
   'saveLeakSwap',
+  'deploySwap',
   'listSavedSwaps',
   'depositLeakSwapMonero',
   'recoverLeakSwapMonero',
@@ -53,6 +54,19 @@ export function validateProviderRequest(type: unknown, params: unknown): void {
       !['XMR', 'BTC'].includes((params as { chain?: unknown }).chain as string))
   )
     throw new Error('Invalid saved swap request.');
+  if (type === 'deploySwap') {
+    const input = params as Record<string, unknown> | null;
+    if (
+      !input ||
+      Object.keys(input).sort().join(',') !== 'agreementDigest,maxFeeMicroAlgos' ||
+      typeof input.agreementDigest !== 'string' ||
+      !/^[0-9a-f]{64}$/.test(input.agreementDigest) ||
+      typeof input.maxFeeMicroAlgos !== 'string' ||
+      !/^[1-9][0-9]{0,6}$/.test(input.maxFeeMicroAlgos) ||
+      BigInt(input.maxFeeMicroAlgos) > 1_000_000n
+    )
+      throw new Error('Invalid swap deployment request.');
+  }
   if (type === 'scanCombinedMoneroFunding') validateFundingParams(params);
   if (type === 'settleLeakSwap') {
     const input = params as Record<string, unknown> | null;

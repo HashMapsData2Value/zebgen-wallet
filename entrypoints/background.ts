@@ -12,7 +12,7 @@ import {
 } from '../lib/provider/connectionApproval';
 import { activateConnectionSelection } from '../lib/provider/connectionSelection';
 import { validateProviderRequest } from '../lib/provider/fundingValidation';
-import { rejectGenericBitcoinDeployment } from '../lib/bitcoin/deployment';
+import { rejectGenericDeployment } from '../lib/swap/deployment';
 import { listBitcoinWallets } from '../lib/bitcoin/wallet/walletVault';
 import {
   assertAgreementBound,
@@ -259,7 +259,7 @@ async function handleProviderRequest(
   activeRequestIds.add(request.id);
   try {
     validateProviderRequest(request.type, request.params);
-    if (request.type === 'signAlgorandTransactions') rejectGenericBitcoinDeployment(request.params);
+    if (request.type === 'signAlgorandTransactions') rejectGenericDeployment(request.params);
     assertAgreementBound(request.type, request.params);
     if (request.type !== 'connect') {
       await assertConnectionAccounts(request.origin, request.params);

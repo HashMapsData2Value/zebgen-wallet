@@ -19,7 +19,7 @@ const pageContract = resolve(privateRoot, 'swap-page/src/Swap/leakSwapContract.t
 const pageBudget = resolve(privateRoot, 'swap-page/src/Swap/fundingBudget.ts');
 const walletTreasury = resolve(root, 'lib/swap/contractActions.ts');
 const walletRecords = resolve(root, 'lib/wallet/swapRecords.ts');
-const bitcoinDeployment = resolve(root, 'lib/bitcoin/wallet/deploySwap.ts');
+const bitcoinDeployment = resolve(root, 'lib/swap/deploySwap.ts');
 const bitcoinLifecycle = resolve(root, 'lib/bitcoin/swapLifecycle.ts');
 const bitcoinHandshakes = new Set([
   resolve(root, 'node_modules/leakswap-utils/dist/bitcoinSwapHandshake.js'),
@@ -177,7 +177,7 @@ export function createLocalnetAsaPlugin(fixture) {
                 'ASA/BTC deployment is not supported by this operation.' &&
               node.expression
                 .getText(source)
-                .includes("owner.agreement.offer.payload.escrow.contract === 'asa-secp256k1'")
+                .includes("owner.terms.asset && owner.terms.chain.symbol === 'BTC'")
             ) {
               changes++;
               return factory.createEmptyStatement();

@@ -498,56 +498,8 @@ for (const contract of ['algo', 'asa']) {
   });
 }
 
-test('vault persists encrypted exact txID before validation returns, including response-loss retry', async () => {
+test('actual vault contexts reject competing verified application IDs', async () => {
   const vault = harness();
-  const txn = deployment();
-  await vault.sign(txn);
-  const key = agreementUse.agreementUseKey({
-    genesisHash: agreement.offer.payload.algoGenesisHash,
-    digest,
-  });
-  const envelope = vault.data.get(key);
-  assert.ok(envelope);
-  assert.equal(JSON.stringify(envelope).includes(txn.txID()), false);
-  const plaintext = await seedVault.decryptSeed(
-    new Uint8Array(envelope.ciphertext).buffer,
-    'secret',
-    new Uint8Array(envelope.salt),
-    new Uint8Array(envelope.iv),
-  );
-  assert.equal(JSON.parse(new TextDecoder().decode(plaintext)).deploymentTxId, txn.txID());
-  plaintext.fill(0);
-  await vault.sign(txn);
-  assert.notEqual(txn.txID(), deployment(2000n).txID());
-  await assert.rejects(vault.sign(deployment(2000n)), /permanently/);
-});
-
-test('vault fails closed on persistence failure, corrupted encryption and missing locks', async () => {
-  const vault = harness();
-  vault.storage.set = async () => {
-    throw new Error('quota exceeded');
-  };
-  await assert.rejects(vault.sign(deployment()), /quota exceeded/);
-  const corrupted = harness();
-  await corrupted.sign(deployment());
-  const envelope = [...corrupted.data.values()][0];
-  envelope.ciphertext[0] ^= 1;
-  await assert.rejects(corrupted.sign(deployment()));
-  const unlocked = harness(false);
-  await assert.rejects(unlocked.sign(deployment()));
-  assert.equal(unlocked.data.size, 0);
-});
-
-test('actual vault contexts reject competing deployments and verified application IDs', async () => {
-  const vault = harness();
-  const results = await Promise.allSettled([
-    vault.sign(deployment()),
-    vault.sign(deployment(2000n)),
-  ]);
-  assert.deepEqual(
-    results.map((result) => result.status),
-    ['fulfilled', 'rejected'],
-  );
   const otherContext = vault.load();
   const applications = await Promise.allSettled([
     vault.api.verifyAgreementApplication(digest, 123n, 'secret'),
@@ -711,10 +663,7 @@ test('atomic ALGO funding enforces the node round boundary and fails closed on m
 test('completed saved swaps still list without application queries or reservation checks', async () => {
   const wallets = [{ id: 2, address: 'another-wallet' }];
   const vault = harness(true, agreement, null, wallets);
-  await vault.api.saveVerifiedLeakSwap(
-    { appId: '123', agreementDigest: digest },
-    'secret',
-  );
+  await vault.api.saveVerifiedLeakSwap({ appId: '123', agreementDigest: digest }, 'secret');
   vault.saved.push({ ...vault.saved[0], appId: '124', agreementDigest: 'cd'.repeat(32) });
   vault.algod.getApplicationByID = () => {
     throw new Error('Application was deleted');
@@ -763,7 +712,6 @@ test('saveVerifiedLeakSwap cannot save two matching applications under one agree
     /another application/,
   );
   assert.equal(vault.saved.length, 1);
-  await assert.rejects(vault.sign(deployment()), /permanently/);
 });
 
 test('saveVerifiedLeakSwap binds Bitcoin agreements through their lifecycle without Monero records', async () => {
@@ -776,7 +724,10 @@ test('saveVerifiedLeakSwap binds Bitcoin agreements through their lifecycle with
     origin,
   );
   assert.equal(saved.appId, '123');
-  assert.deepEqual(Array.from(saves, (args) => [...args]), [[digest, '123', 'secret', origin]]);
+  assert.deepEqual(
+    Array.from(saves, (args) => [...args]),
+    [[digest, '123', 'secret', origin]],
+  );
   for (const [params, site] of [
     [{ appId: '123', agreementDigest: digest }, undefined],
     [{ appId: '123', agreementDigest: digest, settlementTxId: 'A'.repeat(52) }, origin],
@@ -789,14 +740,13 @@ test('saveVerifiedLeakSwap binds Bitcoin agreements through their lifecycle with
   assert.equal(vault.saved.length, 0);
 });
 
-test('saved legacy agreement identity prevents redeployment and a second app binding', async () => {
+test('saved agreement identity prevents a second app binding', async () => {
   const vault = harness();
   vault.saved.push({
     genesisHash: agreement.offer.payload.algoGenesisHash,
     agreementDigest: digest,
     appId: '123',
   });
-  await assert.rejects(vault.sign(deployment()), /permanently/);
   await assert.rejects(
     vault.api.verifyAgreementApplication(digest, 124n, 'secret'),
     /another application/,
@@ -804,19 +754,14 @@ test('saved legacy agreement identity prevents redeployment and a second app bin
   await vault.api.verifyAgreementApplication(digest, 123n, 'secret');
 });
 
-test('invalid deployment selection cannot reserve and digest-less application calls are refused', async () => {
+test('generic signing never deploys, with or without an agreement digest', async () => {
   const vault = harness();
+  await assert.rejects(vault.sign(deployment()), /application ID is required/);
   await assert.rejects(
-    vault.sign(deployment(), { indexesToSign: [] }),
-    /Invalid agreement deployment/,
-  );
-  assert.equal(vault.data.size, 0);
-  await vault.sign(deployment());
-  await assert.rejects(
-    vault.sign(deployment(2000n), { agreementDigest: undefined }),
+    vault.sign(deployment(), { agreementDigest: undefined }),
     /only be signed for a saved swap agreement/,
   );
-  assert.equal(vault.data.size, 1);
+  assert.equal(vault.data.size, 0);
 });
 
 test('a swap started without Monero remains resumable after its recovered wallet is saved and selected', async () => {
@@ -824,10 +769,7 @@ test('a swap started without Monero remains resumable after its recovered wallet
   const selection = { activeWalletId: null };
   const vault = harness(true, agreement, null, wallets, selection);
   vault.useShare();
-  await vault.api.saveVerifiedLeakSwap(
-    { appId: '123', agreementDigest: digest },
-    'secret',
-  );
+  await vault.api.saveVerifiedLeakSwap({ appId: '123', agreementDigest: digest }, 'secret');
   assert.equal(vault.saved[0].context.walletId, -41);
   const [before] = (await vault.api.listVerifiedLeakSwaps('secret')).swaps;
   assert.equal(before.moneroRecovered, false);
@@ -844,10 +786,7 @@ test('a swap started without Monero remains resumable after its recovered wallet
 test('share-bound save and list use the share even while the normal wallet stays active', async () => {
   const vault = harness();
   vault.useShare();
-  await vault.api.saveVerifiedLeakSwap(
-    { appId: '123', agreementDigest: digest },
-    'secret',
-  );
+  await vault.api.saveVerifiedLeakSwap({ appId: '123', agreementDigest: digest }, 'secret');
   assert.equal(vault.saved[0].context.walletId, -41);
   const listed = await vault.api.listVerifiedLeakSwaps('secret');
   assert.equal(listed.swaps.length, 1);
@@ -1015,10 +954,7 @@ for (const unit of ['round'])
     const authenticated = agreementWithUnit(unit);
     const vault = harness(true, authenticated, programs(canonical));
     await vault.api.verifyAgreementApplication(digest, 123n, 'secret');
-    await vault.api.saveVerifiedLeakSwap(
-      { appId: '123', agreementDigest: digest },
-      'secret',
-    );
+    await vault.api.saveVerifiedLeakSwap({ appId: '123', agreementDigest: digest }, 'secret');
     assert.equal(vault.saved.length, 1);
     assert.equal(
       vault.saved[0].createdRound,
@@ -1069,10 +1005,7 @@ for (const [name, unit, artifact, alter] of [
       /supported LeakSwap protocol|Legacy timestamp/,
     );
     await assert.rejects(
-      vault.api.saveVerifiedLeakSwap(
-        { appId: '123', agreementDigest: digest },
-        'secret',
-      ),
+      vault.api.saveVerifiedLeakSwap({ appId: '123', agreementDigest: digest }, 'secret'),
       /supported LeakSwap protocol|Legacy timestamp/,
     );
     assert.equal(vault.saved.length, 0);
@@ -1087,18 +1020,5 @@ test('legacy terms are rejected before reserving an application', async () => {
     vault.api.verifyAgreementApplication(digest, 123n, 'secret'),
     /Legacy timestamp/,
   );
-  assert.equal(vault.data.size, 0);
-});
-
-test('unsupported programs cannot deploy even with round-based signed terms', async () => {
-  const vault = harness(true, agreementWithUnit('round'), programs(canonical));
-  const transaction = deployment();
-  await assert.rejects(vault.sign(transaction), /supported LeakSwap protocol/);
-  assert.equal(vault.data.size, 0);
-});
-
-test('legacy signed terms cannot authorize any new deployment', async () => {
-  const vault = harness(true, agreementWithUnit('timestamp'), programs(canonical));
-  await assert.rejects(vault.sign(deployment()), /Legacy timestamp invitations/);
   assert.equal(vault.data.size, 0);
 });

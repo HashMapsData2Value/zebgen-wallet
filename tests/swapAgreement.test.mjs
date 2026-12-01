@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import algosdk from 'algosdk';
 import {
-  checkAgreementTransaction,
   checkAgreementEscrowPayment,
   checkAgreementSponsorPayment,
   checkAgreementAssetTransfer,
@@ -12,6 +11,11 @@ import {
   agreementSponsorFunding,
 } from '../lib/wallet/swapAgreementTransactions.ts';
 import { assertAgreementState, assertAgreementFunding } from 'leakswap-utils/dist/swapAgreement.js';
+import {
+  assertDeploymentTransaction,
+  buildSwapDeployment,
+  moneroDeployTerms,
+} from '../lib/swap/deployment.ts';
 
 const agreement = {
   offer: {
@@ -220,149 +224,79 @@ test('sponsor funding covers ready and the 8000 pooled claim fee for a zero-bala
   }
 });
 
-test('actual deployment bytes must preserve agreed keys, accounts, network and deadlines', () => {
+test('XMR deployment bytes must preserve agreed keys, accounts, network, asset and deadlines', async () => {
   const ali = algosdk.generateAccount();
   const xin = algosdk.generateAccount();
-  const genesisHash = new Uint8Array(32).fill(1);
-  const bound = {
+  const genesisHash = Buffer.from('SGO1GKSzyE7IEPItTxCByw9x8FmnrCDexi9/cOUJOiI=', 'base64');
+  const native = {
     offer: {
       payload: {
-        ...agreement.offer.payload,
-        deadlineUnit: 'round',
-        createdRound: 100,
+        offerId: 'ab'.repeat(16),
+        createdAt: 1,
         algoGenesisHash: Buffer.from(genesisHash).toString('base64'),
+        moneroNetwork: 'stagenet',
+        algoAmount: '10000000',
+        xmrAmount: '1000000000000',
+        t0: 3000,
+        t1: 4500,
         aliAlgoAddress: ali.addr.toString(),
         aliPublicSpendKey: '02'.repeat(32),
+        aliPrivateViewKey: '04'.repeat(32),
+        deadlineUnit: 'round',
+        createdRound: 100,
       },
     },
     acceptance: {
       payload: { xinAlgoAddress: xin.addr.toString(), xinPublicSpendKey: '03'.repeat(32) },
     },
   };
-  const suggestedParams = {
-    fee: 1000n,
-    minFee: 1000n,
-    flatFee: true,
-    firstValid: 1n,
-    lastValid: 100n,
-    genesisHash,
-  };
-  const build = (changes = {}) => {
-    const composer = new algosdk.AtomicTransactionComposer();
-    composer.addMethodCall({
-      appID: 0n,
-      sender: ali.addr,
-      suggestedParams,
-      method: algosdk.ABIMethod.fromSignature(
-        'createApplication(byte[],account,byte[],uint64,uint64)void',
-      ),
-      methodArgs: [new Uint8Array(32).fill(2), xin.addr, new Uint8Array(32).fill(3), 200n, 300n],
-      approvalProgram: new Uint8Array([10]),
-      clearProgram: new Uint8Array([10]),
-      numGlobalInts: 3,
-      numGlobalByteSlices: 4,
-      numLocalInts: 0,
-      numLocalByteSlices: 0,
-      signer: async () => [],
-      ...changes,
-    });
-    return composer.buildGroup()[0].txn;
-  };
-  assert.doesNotThrow(() => checkAgreementTransaction(build(), bound, 'regtest'));
-  const asaBound = {
-    ...bound,
+  const { algoAmount, ...common } = native.offer.payload;
+  void algoAmount;
+  const asa = {
+    ...native,
     offer: {
       payload: {
-        ...bound.offer.payload,
-        algoAmount: undefined,
+        ...common,
         contract: 'asa',
         asset: { id: '10458941', amount: '123456789', decimals: 6 },
+        feePolicy: 'asa-0.5%-if-eligible',
+        reservePolicy: 'return-to-ali',
       },
     },
   };
-  const asaArgs = [
-    new Uint8Array(32).fill(2),
-    xin.addr,
-    new Uint8Array(32).fill(3),
-    200n,
-    300n,
-    10458941n,
-    123456789n,
-  ];
-  const buildAsa = (methodArgs = asaArgs) =>
-    build({
-      method: algosdk.ABIMethod.fromSignature(
-        'createApplication(byte[],account,byte[],uint64,uint64,asset,uint64)void',
-      ),
-      methodArgs,
-    });
-  assert.doesNotThrow(() => checkAgreementTransaction(buildAsa(), asaBound, 'regtest'));
-  assert.throws(() => checkAgreementTransaction(buildAsa(), bound, 'regtest'), /deployment method/);
-  assert.throws(() => checkAgreementTransaction(build(), asaBound, 'regtest'), /deployment method/);
-  assert.throws(
-    () =>
-      checkAgreementTransaction(
-        buildAsa([...asaArgs.slice(0, 5), 31566704n, 123456789n]),
-        asaBound,
-        'regtest',
-      ),
-    /authenticated asset terms/,
-  );
-  assert.throws(
-    () =>
-      checkAgreementTransaction(
-        buildAsa([...asaArgs.slice(0, 6), 123456788n]),
-        asaBound,
-        'regtest',
-      ),
-    /authenticated asset terms/,
-  );
-  assert.doesNotThrow(() =>
-    checkAgreementTransaction(
-      algosdk.decodeUnsignedTransaction(algosdk.encodeUnsignedTransaction(build())),
-      bound,
-      'regtest',
-    ),
-  );
-  for (const methodArgs of [
-    [new Uint8Array(32).fill(9), xin.addr, new Uint8Array(32).fill(3), 200n, 300n],
-    [
-      new Uint8Array(32).fill(2),
-      algosdk.generateAccount().addr,
-      new Uint8Array(32).fill(3),
-      200n,
-      300n,
-    ],
-    [new Uint8Array(32).fill(2), xin.addr, new Uint8Array(32).fill(3), 201n, 300n],
-  ])
-    assert.throws(
-      () => checkAgreementTransaction(build({ methodArgs }), bound, 'regtest'),
-      /authenticated agreement/,
-    );
-  assert.throws(
-    () => checkAgreementTransaction(build(), bound, 'mainnet'),
-    /authenticated agreement/,
-  );
-  const escrow = algosdk.getApplicationAddress(123n);
-  const payment = (amount, extra = {}) =>
-    algosdk.makePaymentTxnWithSuggestedParamsFromObject({
-      sender: ali.addr,
-      receiver: escrow,
-      amount,
-      suggestedParams,
-      ...extra,
-    });
-  assert.doesNotThrow(() => checkAgreementEscrowPayment(payment(10000000n), bound, 123n));
-  assert.throws(
-    () => checkAgreementEscrowPayment(payment(9999999n), bound, 123n),
-    /authenticated amount/,
-  );
-  assert.throws(
-    () => checkAgreementEscrowPayment(payment(10000000n, { receiver: xin.addr }), bound, 123n),
-    /identity mismatch/,
-  );
-  assert.throws(
-    () => checkAgreementTransaction(payment(10000000n, { rekeyTo: xin.addr }), bound, 'regtest'),
-    /rekey/,
-  );
+  const params = { minFee: 1000n, fee: 0n, firstValid: 100n, lastValid: 1100n, genesisHash };
+  for (const [agreement, other] of [
+    [native, asa],
+    [asa, native],
+  ]) {
+    const terms = await moneroDeployTerms(agreement);
+    const transaction = buildSwapDeployment(terms, params, 100, 1000n);
+    assert.equal(transaction.fee, 1000n);
+    assert.equal(transaction.lastValid, 120n);
+    assertDeploymentTransaction(transaction, terms, 1000n);
+    const otherTerms = await moneroDeployTerms(other);
+    assert.throws(() => assertDeploymentTransaction(transaction, otherTerms, 1000n));
+    // The last allowed deploy round leaves 1200 rounds before the deposit deadline.
+    assert.doesNotThrow(() => buildSwapDeployment(terms, params, 1800, 1000n));
+    assert.throws(() => buildSwapDeployment(terms, params, 1801, 1000n), /safety window/);
+    for (const mutate of [
+      (copy) => (copy.applicationCall.appArgs[1][2] ^= 1),
+      (copy) => (copy.applicationCall.accounts[0] = algosdk.generateAccount().addr),
+      (copy) => (copy.applicationCall.appArgs[3][2] ^= 1),
+      (copy) => (copy.applicationCall.appArgs[4][7] ^= 1),
+      (copy) => (copy.applicationCall.appArgs[5][7] ^= 1),
+      (copy) => (copy.genesisHash = new Uint8Array(32)),
+      (copy) => (copy.applicationCall.approvalProgram[20] ^= 1),
+      ...(terms.asset
+        ? [
+            (copy) => copy.applicationCall.foreignAssets[0]++,
+            (copy) => (copy.applicationCall.appArgs[7][7] ^= 1),
+          ]
+        : []),
+    ]) {
+      const copy = algosdk.decodeUnsignedTransaction(transaction.toByte());
+      mutate(copy);
+      assert.throws(() => assertDeploymentTransaction(copy, terms, 1000n));
+    }
+  }
 });

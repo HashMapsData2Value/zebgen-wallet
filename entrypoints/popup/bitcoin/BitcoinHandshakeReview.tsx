@@ -9,7 +9,7 @@ export default function BitcoinHandshakeReview({
   type,
   params,
 }: {
-  type: Exclude<BitcoinRequestType, 'deployBitcoinSwap'>;
+  type: BitcoinRequestType;
   params: unknown;
 }) {
   const handshake =

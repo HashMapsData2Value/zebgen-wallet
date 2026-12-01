@@ -22,10 +22,12 @@ import {
 import * as lifecycle from '../lib/bitcoin/swapLifecycle.ts';
 import * as transactions from '../lib/bitcoin/transactions.ts';
 import * as seedVault from '../lib/wallet/seedVault.ts';
+import * as agreementUse from '../lib/wallet/swapAgreementUse.ts';
 import { bitcoinNetwork } from '../lib/bitcoin/network.ts';
 import { bitcoinSwapSponsor } from '../lib/bitcoin/funding.ts';
 import * as funding from '../lib/bitcoin/funding.ts';
 import * as deployment from '../lib/bitcoin/deployment.ts';
+import * as sharedDeployment from '../lib/swap/deployment.ts';
 import { validateBitcoinProviderRequest } from '../lib/bitcoin/provider/requests.ts';
 
 import { exportSwapBackup, restoreSwapBackup } from '../lib/wallet/swapBackup.ts';
@@ -137,28 +139,25 @@ test('Bitcoin deployment review enforces exact native and ASA creator budgets wi
     const holder = state.algoAddress;
     state.algoAddress = algosdk.generateAccount().addr.toString();
     await assert.rejects(
-      api.prepareBitcoinSwapDeployment(request, secret, site),
+      api.prepareSwapDeployment(request, secret, site),
       new RegExp(`Only the agreed ${asa ? 'ASA' : 'ALGO'} holder may deploy`),
     );
     state.algoAddress = holder;
-    const prepared = await api.prepareBitcoinSwapDeployment(request, secret, site);
+    const prepared = await api.prepareSwapDeployment(request, secret, site);
     assert.equal(prepared.reserved, false);
     assert.equal(algosdk.decodeUnsignedTransaction(prepared.unsigned).fee, 8000n);
-    assert.equal(
-      prepared.agreement.offer.payload.aliAlgoAddress,
-      agreement.offer.payload.aliAlgoAddress,
-    );
+    assert.equal(prepared.terms.ali, agreement.offer.payload.aliAlgoAddress);
     if (asa)
       await assert.rejects(
-        api.deployBitcoinSwap(prepared, secret, site),
+        api.deploySwap(prepared, secret, site),
         /ASA\/BTC deployment is not supported/,
       );
     state.aliAlgoAmount--;
     await assert.rejects(
-      api.prepareBitcoinSwapDeployment(request, secret, site),
+      api.prepareSwapDeployment(request, secret, site),
       /creator minimum balance/,
     );
-    await assert.rejects(api.deployBitcoinSwap(prepared, secret, site), /creator minimum balance/);
+    await assert.rejects(api.deploySwap(prepared, secret, site), /creator minimum balance/);
     assert.equal(state.algoSignatures, 0);
     assert.equal(state.simulations, 0);
     assert.equal(state.shareUnlocks, 0);
@@ -173,7 +172,7 @@ test('confirmed native and ASA deployment receipts reopen after expiry without r
     const { state, params, agreement, ali, load } = fixture({ asa, fundingMode: true });
     const api = load('deploySwap');
     const request = { agreementDigest: params.agreementDigest, maxFeeMicroAlgos: '8000' };
-    const prepared = await api.prepareBitcoinSwapDeployment(request, secret, site);
+    const prepared = await api.prepareSwapDeployment(request, secret, site);
     const transaction = algosdk.decodeUnsignedTransaction(prepared.unsigned);
     const record = {
       version: 1,
@@ -203,10 +202,10 @@ test('confirmed native and ASA deployment receipts reopen after expiry without r
     state.aliAlgoAmount = 0n;
     state.assetAmount = 0n;
     state.appDeleted = true;
-    const reopened = await load('deploySwap').prepareBitcoinSwapDeployment(request, secret, site);
+    const reopened = await load('deploySwap').prepareSwapDeployment(request, secret, site);
     assert.equal(reopened.reserved, true);
     assert.equal(hex(reopened.unsigned), hex(prepared.unsigned));
-    const receipt = await load('deploySwap').deployBitcoinSwap(reopened, secret, site);
+    const receipt = await load('deploySwap').deploySwap(reopened, secret, site);
     assert.equal(receipt.appId, '123');
     assert.equal(receipt.deploymentTxId, transaction.txID());
     assert.equal(state.algoSignatures, 0);
@@ -228,14 +227,14 @@ test('ASA deployment rejects unavailable or changed metadata and holdings before
     const { state, params, load } = fixture({ asa: true, fundingMode: true });
     const api = load('deploySwap');
     const request = { agreementDigest: params.agreementDigest, maxFeeMicroAlgos: '8000' };
-    const prepared = await api.prepareBitcoinSwapDeployment(request, secret, site);
+    const prepared = await api.prepareSwapDeployment(request, secret, site);
     Object.assign(state, change);
     await assert.rejects(
-      api.prepareBitcoinSwapDeployment(request, secret, site),
+      api.prepareSwapDeployment(request, secret, site),
       /ASA parameters or holder balance/,
     );
     await assert.rejects(
-      api.deployBitcoinSwap(prepared, secret, site),
+      api.deploySwap(prepared, secret, site),
       /ASA parameters or holder balance/,
     );
     assert.equal(state.algoSignatures, 0);
@@ -250,11 +249,11 @@ test('Bitcoin deployment rechecks its creator budget after simulation before res
   const { state, params, load } = fixture({ fundingMode: true });
   const api = load('deploySwap');
   const request = { agreementDigest: params.agreementDigest, maxFeeMicroAlgos: '8000' };
-  const prepared = await api.prepareBitcoinSwapDeployment(request, secret, site);
+  const prepared = await api.prepareSwapDeployment(request, secret, site);
   state.afterSimulation = () => {
     state.aliAlgoAmount = 100000n;
   };
-  await assert.rejects(api.deployBitcoinSwap(prepared, secret, site), /creator minimum balance/);
+  await assert.rejects(api.deploySwap(prepared, secret, site), /creator minimum balance/);
   assert.equal(state.simulations, 1);
   assert.equal(state.algoSignatures, 0);
   assert.equal(state.algoBroadcasts.length, 0);
@@ -264,10 +263,7 @@ test('Bitcoin deployment rechecks its creator budget after simulation before res
 test('Bitcoin deployment approval shows agreement-bound ASA facts and artifact-specific creator reserve', async () => {
   const exports = {};
   const compiled = ts.transpileModule(
-    readFileSync(
-      new URL('../entrypoints/popup/bitcoin/BitcoinDeploymentReview.tsx', import.meta.url),
-      'utf8',
-    ),
+    readFileSync(new URL('../entrypoints/popup/DeploymentReview.tsx', import.meta.url), 'utf8'),
     {
       compilerOptions: {
         module: ts.ModuleKind.CommonJS,
@@ -280,16 +276,16 @@ test('Bitcoin deployment approval shows agreement-bound ASA facts and artifact-s
   runInNewContext(compiled, {
     exports,
     require: (name) =>
-      name === '../../../lib/wallet/formatAtomic'
+      name === '../../lib/wallet/formatAtomic'
         ? { formatAtomic }
-        : name === '../../../lib/bitcoin/deployment'
-          ? deployment
+        : name === '../../lib/swap/deployment'
+          ? sharedDeployment
           : require(name),
   });
   for (const asa of [false, true]) {
     const { params, load } = fixture({ asa, fundingMode: true });
     const request = { agreementDigest: params.agreementDigest, maxFeeMicroAlgos: '8000' };
-    const prepared = await load('deploySwap').prepareBitcoinSwapDeployment(request, secret, site);
+    const prepared = await load('deploySwap').prepareSwapDeployment(request, secret, site);
     const html = renderToStaticMarkup(
       createElement(exports.default, { params: request, prepared }),
     );
@@ -693,8 +689,12 @@ function fixture({ asa = false, fundingMode = false } = {}) {
         return (role === 'ali' ? aliShare : xinShare).slice();
       },
     },
-    '../../wallet/swapHandshakeVault': { loadAcceptedBitcoinSwap: async () => agreement },
+    '../../wallet/swapHandshakeVault': {
+      hasBitcoinAgreement: async () => true,
+      loadAcceptedBitcoinSwap: async () => agreement,
+    },
     '../../wallet/seedVault': seedVault,
+    '../../wallet/swapAgreementUse': agreementUse,
     '../deployment': {
       ...deployment,
       assertBitcoinSwapApplication: () => {
@@ -707,13 +707,14 @@ function fixture({ asa = false, fundingMode = false } = {}) {
     '../transactions': transactions,
     '../core/client': {},
     '../core/connection': {},
-    './deploySwap': {
-      loadConfirmedBitcoinDeployment: async () => {
+    '../../swap/deploySwap': {
+      loadConfirmedDeployment: async () => {
         const algod = new modules.algosdk.Algodv2();
         return {
           appId: 123n,
           deploymentTxId: 'A'.repeat(52),
           agreement,
+          terms: sharedDeployment.bitcoinDeployTerms(agreement),
           site,
           settings: JSON.stringify(
             await modules['../../network/networkStore'].getNetworkSettings(),
@@ -760,8 +761,20 @@ function fixture({ asa = false, fundingMode = false } = {}) {
   };
   const load = (module = 'swapLifecycle') => {
     const exports = {};
+    // Shared swap modules live one directory above lib/bitcoin/wallet.
+    const shared = module === 'deploySwap';
+    const resolve = (name) =>
+      shared && name === './deployment'
+        ? sharedDeployment
+        : (modules[shared ? name.replace(/^\.\.\//, '../../') : name] ?? require(name));
     const compiled = ts.transpileModule(
-      readFileSync(new URL(`../lib/bitcoin/wallet/${module}.ts`, import.meta.url), 'utf8'),
+      readFileSync(
+        new URL(
+          shared ? '../lib/swap/deploySwap.ts' : `../lib/bitcoin/wallet/${module}.ts`,
+          import.meta.url,
+        ),
+        'utf8',
+      ),
       {
         compilerOptions: {
           module: ts.ModuleKind.CommonJS,
@@ -772,7 +785,7 @@ function fixture({ asa = false, fundingMode = false } = {}) {
     ).outputText;
     runInNewContext(compiled, {
       exports,
-      require: withVerifiedAlgod((name) => modules[name] ?? require(name), { prefix: '../../' }),
+      require: withVerifiedAlgod(resolve, { prefix: shared ? '../' : '../../' }),
       Uint8Array,
       TextEncoder,
       TextDecoder,
@@ -848,13 +861,13 @@ test('Bitcoin deployment and funding simulation rejections never sign, reserve o
   const { state, params, load, loadFunding } = fixture({ fundingMode: true });
   state.simulationFailure = 'fixture rejects';
   const deploy = load('deploySwap');
-  const deployment = await deploy.prepareBitcoinSwapDeployment(
+  const deployment = await deploy.prepareSwapDeployment(
     { agreementDigest: params.agreementDigest, maxFeeMicroAlgos: '8000' },
     secret,
     site,
   );
   await assert.rejects(
-    deploy.deployBitcoinSwap(deployment, secret, site),
+    deploy.deploySwap(deployment, secret, site),
     /deployment simulation rejected: fixture rejects/,
   );
   const funding = loadFunding();

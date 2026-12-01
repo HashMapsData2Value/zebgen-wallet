@@ -1,5 +1,11 @@
 import algosdk from 'algosdk';
 import {
+  assertDeploymentJournal,
+  bitcoinDeployTerms,
+  MAX_DEPLOYMENT_FEE,
+  type DeploymentJournal,
+} from '../../swap/deployment.ts';
+import {
   canonicalBitcoinOffer,
   bitcoinOfferDigest,
   verifyBitcoinHandshake,
@@ -12,11 +18,6 @@ import {
 } from 'leakswap-utils/dist/secp256k1.js';
 import { swapOrigin } from '../../provider/swapOrigin.ts';
 import type { SwapBackupAdapter } from '../../chains/contracts.ts';
-import {
-  assertBitcoinDeploymentJournal,
-  MAX_BITCOIN_DEPLOYMENT_FEE,
-  type BitcoinDeploymentJournal,
-} from '../deployment.ts';
 import { assertBitcoinFundingJournal, type BitcoinFundingJournal } from '../funding.ts';
 import { assertBitcoinLifecycleJournal, type BitcoinLifecycleJournal } from '../swapLifecycle.ts';
 
@@ -212,14 +213,14 @@ export const bitcoinSwapBackupAdapter: SwapBackupAdapter = {
         ) {
           const deployment = records.get(
             `leakswapBitcoinDeployment:${record.algoGenesisHash}:${record.agreementDigest}`,
-          ) as BitcoinDeploymentJournal | undefined;
+          ) as DeploymentJournal | undefined;
           if (!deployment?.signed)
             throw new Error('Bitcoin funding backup is missing its signed deployment journal.');
-          const transaction = assertBitcoinDeploymentJournal(
+          const transaction = assertDeploymentJournal(
             deployment,
-            agreement,
+            bitcoinDeployTerms(agreement),
             accepted.origin,
-            MAX_BITCOIN_DEPLOYMENT_FEE,
+            MAX_DEPLOYMENT_FEE,
           );
           const phase = key.startsWith('leakswapBitcoinInitialization:') ? 'initialize' : 'fund';
           if (phase === 'fund' && agreement.offer.payload.escrow.contract === 'asa-secp256k1') {
@@ -234,7 +235,7 @@ export const bitcoinSwapBackupAdapter: SwapBackupAdapter = {
               accepted.origin,
               BigInt(record.appId as string),
               transaction.txID(),
-              MAX_BITCOIN_DEPLOYMENT_FEE,
+              MAX_DEPLOYMENT_FEE,
               'initialize',
             );
           }
@@ -244,15 +245,15 @@ export const bitcoinSwapBackupAdapter: SwapBackupAdapter = {
             accepted.origin,
             BigInt(record.appId as string),
             transaction.txID(),
-            MAX_BITCOIN_DEPLOYMENT_FEE,
+            MAX_DEPLOYMENT_FEE,
             phase,
           );
         } else {
-          assertBitcoinDeploymentJournal(
-            record as unknown as BitcoinDeploymentJournal,
-            agreement,
+          assertDeploymentJournal(
+            record as unknown as DeploymentJournal,
+            bitcoinDeployTerms(agreement),
             accepted.origin,
-            MAX_BITCOIN_DEPLOYMENT_FEE,
+            MAX_DEPLOYMENT_FEE,
           );
         }
       }

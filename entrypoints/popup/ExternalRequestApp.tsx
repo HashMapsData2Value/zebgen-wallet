@@ -6,7 +6,7 @@ import {
 } from '../../lib/wallet/swapRecordVault';
 import algosdk from 'algosdk';
 import BitcoinHandshakeReview from './bitcoin/BitcoinHandshakeReview';
-import BitcoinDeploymentReview from './bitcoin/BitcoinDeploymentReview';
+import DeploymentReview from './DeploymentReview';
 import BitcoinFundingReview from './bitcoin/BitcoinFundingReview';
 import BitcoinLifecycleReview, {
   BITCOIN_ACTION_LABELS,
@@ -28,11 +28,11 @@ import {
   type BitcoinFundingParams,
 } from '../../lib/bitcoin/wallet/fundSwap';
 import {
-  prepareBitcoinSwapDeployment,
-  deployBitcoinSwap,
-  type PreparedBitcoinDeployment,
-  type BitcoinDeploymentParams,
-} from '../../lib/bitcoin/wallet/deploySwap';
+  prepareSwapDeployment,
+  deploySwap,
+  type PreparedSwapDeployment,
+  type DeploySwapParams,
+} from '../../lib/swap/deploySwap';
 import { isBitcoinRequestType, type BitcoinInviteTerms } from '../../lib/bitcoin/provider/requests';
 import { listSavedBitcoinSwaps } from '../../lib/bitcoin/wallet/swapInventory';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
@@ -128,9 +128,7 @@ function ExternalRequestApp({ requestId }: ExternalRequestAppProps) {
   const [originApproved, setOriginApproved] = useState(false);
   const [stage, setStage] = useState<Stage>('loading');
   const [secret, setSecret] = useState('');
-  const [bitcoinDeployment, setBitcoinDeployment] = useState<PreparedBitcoinDeployment | null>(
-    null,
-  );
+  const [deployment, setDeployment] = useState<PreparedSwapDeployment | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [bitcoinFunding, setBitcoinFunding] = useState<PreparedBitcoinFunding | null>(null);
   const [bitcoinLifecycle, setBitcoinLifecycle] = useState<PreparedBitcoinLifecycle | null>(null);
@@ -323,19 +321,15 @@ function ExternalRequestApp({ requestId }: ExternalRequestAppProps) {
         await respond(true, result);
         return;
       }
-      if (pending.type === 'deployBitcoinSwap') {
-        if (!bitcoinDeployment) {
-          setBitcoinDeployment(
-            await prepareBitcoinSwapDeployment(
-              pending.params as BitcoinDeploymentParams,
-              secret,
-              pending.origin,
-            ),
+      if (pending.type === 'deploySwap') {
+        if (!deployment) {
+          setDeployment(
+            await prepareSwapDeployment(pending.params as DeploySwapParams, secret, pending.origin),
           );
           setIsBusy(false);
           return;
         }
-        const result = await deployBitcoinSwap(bitcoinDeployment, secret, pending.origin);
+        const result = await deploySwap(deployment, secret, pending.origin);
         await assertConnectionAccounts(pending.origin, pending.params, accounts ?? undefined);
         await respond(true, result);
         return;
@@ -447,11 +441,8 @@ function ExternalRequestApp({ requestId }: ExternalRequestAppProps) {
         {pending.type === 'saveLeakSwap' ? (
           <p>Application {(pending.params as ZebgenSaveLeakSwapParams).appId}</p>
         ) : null}
-        {pending.type === 'deployBitcoinSwap' ? (
-          <BitcoinDeploymentReview
-            params={pending.params as BitcoinDeploymentParams}
-            prepared={bitcoinDeployment}
-          />
+        {pending.type === 'deploySwap' ? (
+          <DeploymentReview params={pending.params as DeploySwapParams} prepared={deployment} />
         ) : null}
         {pending.type === 'fundBitcoinSwap' ? (
           <BitcoinFundingReview
@@ -470,7 +461,6 @@ function ExternalRequestApp({ requestId }: ExternalRequestAppProps) {
           />
         ) : null}
         {isBitcoinRequestType(pending.type) &&
-        pending.type !== 'deployBitcoinSwap' &&
         pending.type !== 'manageBitcoinSwap' &&
         pending.type !== 'fundBitcoinSwap' ? (
           <BitcoinHandshakeReview type={pending.type} params={pending.params} />
@@ -682,7 +672,7 @@ function ExternalRequestApp({ requestId }: ExternalRequestAppProps) {
               value={secret}
               onChange={(event) => {
                 setSecret(event.target.value);
-                setBitcoinDeployment(null);
+                setDeployment(null);
                 setBitcoinFunding(null);
                 setBitcoinLifecycle(null);
                 setBitcoinLifecycleReview(null);
@@ -737,8 +727,8 @@ function ExternalRequestApp({ requestId }: ExternalRequestAppProps) {
                           : ['claim', 'refund'].includes(bitcoinLifecycle.params.action)
                             ? 'Approve revealing settlement'
                             : `Approve: ${bitcoinActionLabel(bitcoinLifecycle.params.action, bitcoinLifecycle)}`
-                      : pending.type === 'deployBitcoinSwap'
-                        ? bitcoinDeployment
+                      : pending.type === 'deploySwap'
+                        ? deployment
                           ? 'Approve deployment'
                           : 'Unlock and review deployment'
                         : pending.type === 'fundBitcoinSwap'
@@ -1074,8 +1064,8 @@ function describeRequest(pending: PendingZebgenRequest): string {
       return 'Authenticate LeakSwap Offer';
     case 'createBitcoinSwapInvite':
       return 'Authenticate Bitcoin Swap Offer';
-    case 'deployBitcoinSwap':
-      return 'Deploy Bitcoin Swap';
+    case 'deploySwap':
+      return 'Deploy Swap Escrow';
     case 'fundBitcoinSwap':
       return 'Fund Bitcoin Swap ALGO Escrow';
     case 'manageBitcoinSwap':

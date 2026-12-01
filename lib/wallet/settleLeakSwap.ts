@@ -233,8 +233,7 @@ export async function settleLeakSwap(
     const preview = buildGroup(leaky ? new Uint8Array(64) : undefined);
     const ownedIndexes = preview.slice(1).map((_, index) => index + 1);
     assertSafeSigningRequest(preview, ownedIndexes, agreement);
-    for (const index of ownedIndexes)
-      checkAgreementTransaction(preview[index], agreement, settings.monero.network);
+    for (const index of ownedIndexes) checkAgreementTransaction(preview[index], agreement);
     await assertActive();
     let signature: Uint8Array | undefined;
     if (privateSpendKey) {

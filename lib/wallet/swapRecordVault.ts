@@ -1,7 +1,6 @@
 import algosdk from 'algosdk';
 import { browser } from 'wxt/browser';
 import { bytesToHex } from '@noble/hashes/utils.js';
-import { getNetworkSettings } from '../network/networkStore';
 import { connectVerifiedAlgod } from '../algorand/verifiedAlgod';
 import { bytesToBase64, base64ToBytes } from '../provider/base64';
 import { swapOrigin } from '../provider/swapOrigin.ts';
@@ -276,32 +275,7 @@ export async function validateAgreementSigning(
   const agreement = await loadAcceptedSwap(digest, secret);
   assertSafeSigningRequest(txns, params.indexesToSign, agreement);
   const asa = 'asset' in agreement.offer.payload;
-  const settings = await getNetworkSettings();
-  for (const index of params.indexesToSign)
-    checkAgreementTransaction(txns[index], agreement, settings.monero.network);
-  const creates = txns.filter((txn) => txn.applicationCall?.appIndex === 0n);
-  if (creates.length) {
-    if (
-      txns.length !== 1 ||
-      creates[0].applicationCall?.onComplete !== algosdk.OnApplicationComplete.NoOpOC ||
-      params.indexesToSign.length !== 1 ||
-      params.indexesToSign[0] !== 0
-    )
-      throw new Error('Invalid agreement deployment.');
-    assertAgreementPrograms(
-      creates[0].applicationCall!.approvalProgram!,
-      creates[0].applicationCall!.clearProgram!,
-      agreement,
-    );
-    const { algod } = await chain();
-    assertSwapFundingTime(agreement.offer.payload, Number((await algod.status().do()).lastRound));
-    await reserveUse(
-      { genesisHash: agreement.offer.payload.algoGenesisHash, digest },
-      { deploymentTxId: creates[0].txID() },
-      secret,
-    );
-    return;
-  }
+  for (const index of params.indexesToSign) checkAgreementTransaction(txns[index], agreement);
   const appIdText = params.agreementAppId ?? bindings[0]?.appId;
   if (!appIdText || !/^[1-9][0-9]*$/.test(appIdText))
     throw new Error('Agreement application ID is required.');

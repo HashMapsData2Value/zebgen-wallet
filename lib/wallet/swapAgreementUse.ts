@@ -3,13 +3,13 @@ export interface AgreementUseIdentity {
   digest: string;
 }
 
+// Binds an agreement to its first verified application; the deployment journal prevents a second deploy.
 export interface AgreementUseRecord extends AgreementUseIdentity {
   version: 1;
-  deploymentTxId?: string;
-  appId?: string;
+  appId: string;
 }
 
-export type AgreementUse = { deploymentTxId: string } | { appId: string };
+export type AgreementUse = { appId: string };
 
 export interface AgreementUseStore {
   withLock<T>(action: () => Promise<T>): Promise<T>;
@@ -33,17 +33,10 @@ function validateUse(value: unknown): asserts value is AgreementUseRecord {
   if (
     !record ||
     record.version !== 1 ||
-    Object.keys(record).some(
-      (key) => !['version', 'genesisHash', 'digest', 'deploymentTxId', 'appId'].includes(key),
-    ) ||
-    (record.deploymentTxId === undefined && record.appId === undefined) ||
-    (record.deploymentTxId !== undefined &&
-      (typeof record.deploymentTxId !== 'string' ||
-        !/^[A-Z2-7]{52}$/.test(record.deploymentTxId))) ||
-    (record.appId !== undefined &&
-      (typeof record.appId !== 'string' ||
-        !/^[1-9][0-9]*$/.test(record.appId) ||
-        BigInt(record.appId) > 0xffffffffffffffffn))
+    Object.keys(record).sort().join(',') !== 'appId,digest,genesisHash,version' ||
+    typeof record.appId !== 'string' ||
+    !/^[1-9][0-9]*$/.test(record.appId) ||
+    BigInt(record.appId) > 0xffffffffffffffffn
   )
     throw new Error('Invalid agreement use record.');
   agreementUseKey(record);
@@ -56,36 +49,20 @@ export function nextAgreementUse(
   savedAppIds: string[],
 ): AgreementUseRecord {
   const key = agreementUseKey(identity);
-  let record: AgreementUseRecord = { version: 1, ...identity };
+  let appId: string | undefined;
   if (previous !== null) {
     validateUse(previous);
     if (agreementUseKey(previous) !== key)
       throw new Error('Agreement use index does not match its identity.');
-    record = { ...previous };
+    appId = previous.appId;
   }
-  for (const appId of savedAppIds) {
-    validateUse({ version: 1, ...identity, appId });
-    if (record.appId !== undefined && record.appId !== appId)
+  for (const saved of [...savedAppIds, use.appId]) {
+    validateUse({ version: 1, ...identity, appId: saved });
+    if (appId !== undefined && appId !== saved)
       throw new Error('Agreement is already bound to another application.');
-    record.appId = appId;
+    appId = saved;
   }
-  validateUse({ version: 1, ...identity, ...use });
-  if ('deploymentTxId' in use) {
-    if (
-      (record.deploymentTxId !== undefined && record.deploymentTxId !== use.deploymentTxId) ||
-      (record.appId !== undefined && record.deploymentTxId === undefined)
-    ) {
-      throw new Error(
-        'Agreement is already reserved; a different deployment is permanently forbidden.',
-      );
-    }
-    record.deploymentTxId = use.deploymentTxId;
-  } else {
-    if (record.appId !== undefined && record.appId !== use.appId)
-      throw new Error('Agreement is already bound to another application.');
-    record.appId = use.appId;
-  }
-  return record;
+  return { version: 1, ...identity, appId: appId! };
 }
 
 export async function reserveAgreementUse(
