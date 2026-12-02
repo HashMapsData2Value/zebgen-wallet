@@ -25,6 +25,7 @@ import {
   bitcoinSwapDeposit,
   inspectBitcoinSwapDeposit,
   prepareBitcoinSwapDeposit,
+  assertBitcoinActionWindow,
   buildBitcoinContractAction,
   assertBitcoinContractActionPolicy,
   extractBitcoinRecoveryShare,
@@ -480,6 +481,18 @@ export async function reviewBitcoinLifecycle(
     priorReceipt || ['recover', 'inspect'].includes(owner.params.action)
       ? null
       : await fundedApplication(owner);
+  // Like settleLeakSwap, refuse an action outside its window before review or share use.
+  if (
+    funding &&
+    !priorAction &&
+    ['ready', 'claim', 'refund', 'punish'].includes(owner.params.action)
+  )
+    assertBitcoinActionWindow(
+      owner.agreement,
+      owner.params.action as BitcoinContractAction,
+      funding.round,
+      funding.ready,
+    );
   const query =
     ['deposit', 'confirmations', 'ready', 'claim', 'recover'].includes(owner.params.action) &&
     !priorReceipt;

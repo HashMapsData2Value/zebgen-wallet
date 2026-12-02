@@ -158,16 +158,7 @@ export function assertBitcoinContractActionPolicy(
     maxFee > 1_000_000n
   )
     throw new Error('Invalid Bitcoin swap contract action.');
-  if (
-    (action === 'ready' &&
-      (ready || round + BigInt(offer.policy.fundingSafetyRounds) >= BigInt(offer.t0))) ||
-    (action === 'claim' &&
-      ((!ready && round <= BigInt(offer.t0)) ||
-        round + BigInt(offer.policy.claimSafetyRounds) >= BigInt(offer.t1))) ||
-    (action === 'refund' && (ready || round >= BigInt(offer.t0))) ||
-    (action === 'punish' && round < BigInt(offer.t1))
-  )
-    throw new Error('Bitcoin swap action is outside the agreed readiness or safety window.');
+  assertBitcoinActionWindow(agreement, action, round, ready);
   const firstValid =
     BigInt(suggested.firstValid) > round ? BigInt(suggested.firstValid) : round + 1n;
   const deadline =
@@ -186,6 +177,26 @@ export function assertBitcoinContractActionPolicy(
   if (lastValid < firstValid || fee > maxFee)
     throw new Error('Bitcoin action validity or fee exceeds the approved policy.');
   return { firstValid, lastValid, fee };
+}
+
+// The contract's readiness and deadline rules plus the agreed safety margins.
+export function assertBitcoinActionWindow(
+  agreement: BitcoinSwapAgreement,
+  action: BitcoinContractAction,
+  round: bigint,
+  ready: boolean,
+): void {
+  const offer = agreement.offer.payload;
+  if (
+    (action === 'ready' &&
+      (ready || round + BigInt(offer.policy.fundingSafetyRounds) >= BigInt(offer.t0))) ||
+    (action === 'claim' &&
+      ((!ready && round <= BigInt(offer.t0)) ||
+        round + BigInt(offer.policy.claimSafetyRounds) >= BigInt(offer.t1))) ||
+    (action === 'refund' && (ready || round >= BigInt(offer.t0))) ||
+    (action === 'punish' && round < BigInt(offer.t1))
+  )
+    throw new Error('Bitcoin swap action is outside the agreed readiness or safety window.');
 }
 
 export function buildBitcoinContractAction(

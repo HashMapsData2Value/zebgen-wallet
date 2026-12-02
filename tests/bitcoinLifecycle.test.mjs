@@ -64,6 +64,30 @@ test('Bitcoin settlement rejects unsafe windows and fees before unlocking a shar
   }
 });
 
+test('Bitcoin settlement outside its window is refused at review, before node queries or a share unlock', async () => {
+  for (const [action, ready, holder] of [
+    ['claim', false, 'xin'],
+    ['refund', true, 'ali'],
+    ['punish', false, 'ali'],
+  ]) {
+    const { state, params, api, agreement } = fixture();
+    state.ready = ready;
+    state.algoAddress =
+      holder === 'ali'
+        ? agreement.offer.payload.aliAlgoAddress
+        : agreement.acceptance.payload.xinAlgoAddress;
+    const prepared = await api.prepareBitcoinLifecycle({ ...params, action }, secret, site);
+    await assert.rejects(
+      api.reviewBitcoinLifecycle(prepared, secret, site),
+      /outside the agreed readiness or safety window/,
+      action,
+    );
+    assert.equal(state.shareUnlocks, 0);
+    assert.equal(state.algoSignatures, 0);
+    assert.equal(state.simulations, 0);
+  }
+});
+
 test('Bitcoin lifecycle provider accepts only action-scoped identifiers and fee policy', () => {
   const params = {
     agreementDigest: 'ab'.repeat(32),
