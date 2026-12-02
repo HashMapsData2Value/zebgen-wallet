@@ -23,18 +23,21 @@ const bitcoinDeployment = resolve(root, 'lib/swap/deploySwap.ts');
 const bitcoinLifecycle = resolve(root, 'lib/bitcoin/swapLifecycle.ts');
 const bitcoinHandshakes = new Set([
   resolve(root, 'node_modules/leakswap-utils/dist/bitcoinSwapHandshake.js'),
+  resolve(privateRoot, 'e2e-ui/node_modules/leakswap-utils/dist/bitcoinSwapHandshake.js'),
   resolve(protocol, 'leakswap-utils/dist/bitcoinSwapHandshake.js'),
   resolve(protocol, 'leakswap-utils/src/bitcoinSwapHandshake.ts'),
   resolve(privateRoot, 'vendor/leakswap-protocol/leakswap-utils/src/bitcoinSwapHandshake.ts'),
 ]);
 const handshakes = new Set([
   resolve(root, 'node_modules/leakswap-utils/dist/swapHandshake.js'),
+  resolve(privateRoot, 'e2e-ui/node_modules/leakswap-utils/dist/swapHandshake.js'),
   resolve(protocol, 'leakswap-utils/dist/swapHandshake.js'),
   resolve(protocol, 'leakswap-utils/src/swapHandshake.ts'),
   resolve(privateRoot, 'vendor/leakswap-protocol/leakswap-utils/src/swapHandshake.ts'),
 ]);
 const registries = new Set([
   resolve(root, 'node_modules/leakswap-utils/dist/algorandAssets.js'),
+  resolve(privateRoot, 'e2e-ui/node_modules/leakswap-utils/dist/algorandAssets.js'),
   resolve(protocol, 'leakswap-utils/dist/algorandAssets.js'),
   resolve(protocol, 'leakswap-utils/src/algorandAssets.ts'),
   resolve(privateRoot, 'vendor/leakswap-protocol/leakswap-utils/src/algorandAssets.ts'),
