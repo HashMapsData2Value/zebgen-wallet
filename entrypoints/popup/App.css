@@ -1236,6 +1236,8 @@ h2 {
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
+  /* Narrow popups move the network actions below the address navigation. */
+  flex-wrap: wrap;
   margin-bottom: 0.4rem;
 }
 
@@ -1248,6 +1250,7 @@ h2 {
   display: flex;
   align-items: center;
   gap: 0.4rem;
+  margin-left: auto;
 }
 
 .address-nav {
