@@ -644,34 +644,18 @@ test(
           };
           for (const optIn of [false, true])
             await restartTest.test(
-              `real browser signs ASA punish refund; recipient opt-in=${optIn}`,
+              `real browser refuses a page-built ASA punish refund; recipient opt-in=${optIn}`,
               async () => {
                 refundFixture.optedIn = !optIn;
                 await restartedWorker.evaluate((optedIn) => {
                   globalThis.__testRefundState.optedIn = optedIn;
                 }, !optIn);
-                const params = punishParams(optIn);
-                const signed = await approveRequest('signAlgorandTransactions', params);
-                assert.equal(signed.signedTxns.length, optIn ? 2 : 1);
-                for (const [position, bytes] of signed.signedTxns.entries()) {
-                  const transaction = algosdk.decodeSignedTransaction(
-                    new Uint8Array(Buffer.from(bytes, 'base64')),
-                  );
-                  assert.equal(
-                    ed25519.verify(
-                      transaction.sig,
-                      transaction.txn.bytesToSign(),
-                      algosdk.decodeAddress(sender).publicKey,
-                    ),
-                    true,
-                  );
-                  const unsigned = algosdk.decodeUnsignedTransaction(
-                    new Uint8Array(
-                      Buffer.from(params.txns[params.indexesToSign[position]], 'base64'),
-                    ),
-                  );
-                  assert.equal(transaction.txn.txID(), unsigned.txID());
-                }
+                // Zebgen builds settlement groups itself; generic signing never signs them.
+                await approveRequest(
+                  'signAlgorandTransactions',
+                  punishParams(optIn),
+                  /must use settleLeakSwap; generic signing is disabled/,
+                );
               },
             );
           await restartTest.test(
