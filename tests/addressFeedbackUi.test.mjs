@@ -26,6 +26,17 @@ function render(component, props, recipient = '', states = {}) {
       jsx: ts.JsxEmit.ReactJSX,
     },
   }).outputText;
+  // States may be given by variable name; their order is the component's useState order.
+  const order = [...source.matchAll(/const \[(\w+), set\w+\] = useState\b/g)].map(
+    (match) => match[1],
+  );
+  states = Object.fromEntries(
+    Object.entries(states).map(([key, value]) => {
+      if (/^\d+$/.test(key)) return [key, value];
+      assert.ok(order.includes(key), `Unknown ${component} state: ${key}`);
+      return [order.indexOf(key), value];
+    }),
+  );
   let stateIndex = 0;
   const api = {};
   runInNewContext(compiled, {
@@ -260,7 +271,11 @@ test('amount feedback rejects excess, reserves fees and ignores unrelated balanc
 });
 
 test('unlocked wallet opens directly with one chain selector and no duplicate list', () => {
-  const html = render('App', {}, 'algorand', { 1: false, 2: true, 4: true });
+  const html = render('App', {}, 'algorand', {
+    isLoading: false,
+    isLockConfigured: true,
+    isUnlocked: true,
+  });
   assert.match(html, /aria-label="Wallet navigation"/);
   assert.match(
     html,
@@ -268,38 +283,51 @@ test('unlocked wallet opens directly with one chain selector and no duplicate li
   );
   assert.match(html, /Add Algorand address/);
   assert.doesNotMatch(html, /Select Wallet Type|aria-label="Wallet type"|aria-label="Back"/);
-  const monero = render('App', {}, 'monero', { 1: false, 2: true, 4: true });
+  const monero = render('App', {}, 'monero', {
+    isLoading: false,
+    isLockConfigured: true,
+    isUnlocked: true,
+  });
   assert.match(
     monero,
     /aria-pressed="true"><img[^>]+\/><span class="navigation-tooltip" role="tooltip">Monero/,
   );
   assert.doesNotMatch(html, /section-tabs|>Overview<|>Settings</);
   assert.match(html, /aria-label="Network settings"/);
-  const swap = render('App', {}, 'leakswap', { 1: false, 2: true, 4: true });
+  const swap = render('App', {}, 'leakswap', {
+    isLoading: false,
+    isLockConfigured: true,
+    isUnlocked: true,
+  });
   assert.match(
     swap,
     /aria-pressed="true"><img[^>]+\/><span class="navigation-tooltip" role="tooltip">LeakSwap/,
   );
   assert.equal((swap.match(/data-component="LeakSwapPanel"/g) ?? []).length, 1);
   assert.doesNotMatch(swap, /Add Algorand address|AlgorandAddressCard|NetworkSettings/);
-  const account = render('App', {}, 'algorand', { 1: false, 2: true, 3: true, 4: true });
+  const account = render('App', {}, 'algorand', {
+    isLoading: false,
+    isLockConfigured: true,
+    isSignedIn: true,
+    isUnlocked: true,
+  });
   assert.match(account, /algorand-address-selector/);
   assert.match(account, />Add Address</);
   assert.doesNotMatch(account, /Previous address|Next address/);
 });
 
 test('Algorand and Monero use identical mnemonic setup actions', () => {
-  const common = { 1: false, 2: true, 4: true };
+  const common = { isLoading: false, isLockConfigured: true, isUnlocked: true };
   const algoSetup = render('App', {}, 'algorand', common);
-  const moneroSetup = render('App', {}, 'monero', { ...common, 32: 'add' });
+  const moneroSetup = render('App', {}, 'monero', { ...common, moneroView: 'add' });
   for (const html of [algoSetup, moneroSetup]) {
     assert.match(html, /class="choice-button"[^>]*>(<svg[^>]*><\/svg>)?Generate mnemonic</);
     assert.match(html, /class="choice-button"[^>]*>(<svg[^>]*><\/svg>)?Import mnemonic</);
     assert.doesNotMatch(html, /Generate new mnemonic|Input existing seedphrase/);
   }
   for (const [chain, states] of [
-    ['algorand', { ...common, 8: 'existing' }],
-    ['monero', { ...common, 31: 'import', 32: 'add' }],
+    ['algorand', { ...common, mnemonicMode: 'existing' }],
+    ['monero', { ...common, moneroSetupMode: 'import', moneroView: 'add' }],
   ]) {
     assert.match(render('App', {}, chain, states), />Encrypt and Save</);
   }
@@ -396,7 +424,7 @@ test('Chromium renders green and red focused outlines with no mobile overflow', 
     for (const width of [360, 390, 1100]) {
       await page.setViewportSize({ width, height: 844 });
       await page.setContent(
-        `<style>body{margin:0}*{box-sizing:border-box}${css}</style>${render('App', {}, 'algorand', { 1: false, 2: true, 4: true })}`,
+        `<style>body{margin:0}*{box-sizing:border-box}${css}</style>${render('App', {}, 'algorand', { isLoading: false, isLockConfigured: true, isUnlocked: true })}`,
       );
       assert.equal(
         await page

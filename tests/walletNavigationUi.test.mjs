@@ -41,8 +41,19 @@ test('wallet navigation preserves multiple Algorand mnemonics and their addresse
       await page.screenshot({ path: join(output, `${name}-${width}.png`), fullPage: true });
     }
   }
-  async function addWallet(page) {
+  async function addWallet(page, chain = 'Algorand') {
     await page.getByRole('button', { name: 'Generate mnemonic', exact: true }).click();
+    const words = await page
+      .locator(`[aria-label="Generated ${chain} mnemonic"] .seed-word > span:last-child`)
+      .allTextContents();
+    // Generated wallets save only after the backup words are confirmed.
+    await page.getByRole('button', { name: 'Continue', exact: true }).click();
+    const prompts = page.locator(`input[id^="${chain.toLowerCase()}-backup-word-"]`);
+    await prompts.first().waitFor();
+    for (const prompt of await prompts.all()) {
+      const position = Number((await prompt.getAttribute('id')).split('-').at(-1));
+      await prompt.fill(words[position - 1]);
+    }
     await page.getByRole('button', { name: 'Encrypt and Save', exact: true }).click();
     await page.locator('p.address[title]').waitFor();
     return page.locator('p.address[title]').getAttribute('title');
@@ -98,7 +109,7 @@ test('wallet navigation preserves multiple Algorand mnemonics and their addresse
       .getByRole('button', { name: 'Monero', exact: true })
       .click();
     await capture(page, 'monero-setup');
-    await addWallet(page);
+    await addWallet(page, 'Monero');
     await capture(page, 'monero-wallet');
     await page.getByRole('button', { name: 'Send XMR', exact: true }).click();
     await capture(page, 'monero-send');
