@@ -76,7 +76,9 @@ try {
       2,
     ) + '\n',
   );
-  console.log(`Created ${join(destination, archive)} (${contents.length} bytes). No package was published.`);
+  console.log(
+    `Created ${join(destination, archive)} (${contents.length} bytes). No package was published.`,
+  );
   console.log(
     `Install locally: npm install --offline --ignore-scripts --no-audit --no-fund ${join(destination, archive)}`,
   );

@@ -6,7 +6,7 @@ target/
 pkg/
 pkg-node/
 bindings/
-.output/
+.output*/
 .wxt/
 .yarn/
 .pnp.*
