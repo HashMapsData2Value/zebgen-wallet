@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowUpRight, Plus } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, Plus, RefreshCw } from 'lucide-react';
 import { CURATED_ASSETS, formatAssetAmount } from 'leakswap-utils/dist/algorandAssets.js';
 import {
   getAlgoAssets,
@@ -8,7 +8,11 @@ import {
   type AssetHolding,
   type AssetMetadata,
 } from '../../lib/algorand/assets';
-import type { AlgodEndpoint, AlgorandNetworkId } from '../../lib/network/networks';
+import {
+  networkLabel,
+  type AlgodEndpoint,
+  type AlgorandNetworkId,
+} from '../../lib/network/networks';
 import TransactionBuilder from './TransactionBuilder';
 import AssetLogo from './AssetLogo';
 
@@ -29,6 +33,16 @@ export default function AlgorandAssets(props: Props) {
   const [selected, setSelected] = useState<{ asset: AssetMetadata; optIn: boolean } | null>(null);
   const [refresh, setRefresh] = useState(0);
   const scope = JSON.stringify([props.address, props.network, props.endpoint]);
+  // USDC is always listed for the selected Algorand network, opted in or not.
+  const pinned = CURATED_ASSETS.filter(
+    (asset) => asset.network === props.network && asset.symbol === 'USDC',
+  );
+  const suggested = CURATED_ASSETS.filter(
+    (asset) => asset.network === props.network && !pinned.includes(asset),
+  );
+  const notOptedIn = holdings
+    ? pinned.filter((asset) => !holdings.some((holding) => holding.id === asset.id))
+    : [];
   const activeScope = useRef(scope);
   activeScope.current = scope;
   useEffect(() => {
@@ -64,13 +78,13 @@ export default function AlgorandAssets(props: Props) {
     };
   }, [scope, refresh]);
 
-  async function lookup() {
+  async function lookup(id = assetId) {
     const requestedScope = scope;
     setBusy(true);
     setError('');
     try {
       const { client } = await verifiedAssetClient(props.endpoint, props.network);
-      const asset = await loadAssetMetadata(client, props.network, assetId);
+      const asset = await loadAssetMetadata(client, props.network, id);
       if (requestedScope !== activeScope.current) return;
       setSelected({ asset, optIn: true });
     } catch (failure) {
@@ -85,19 +99,30 @@ export default function AlgorandAssets(props: Props) {
   return (
     <section className="algorand-assets" aria-label="Algorand assets">
       <div className="asset-heading">
-        <h3>Assets</h3>
-        <button
-          type="button"
-          className="icon-btn"
-          title="Opt in to an asset"
-          aria-label="Opt in to an asset"
-          onClick={() => {
-            setAdding(!adding);
-            setSelected(null);
-          }}
-        >
-          <Plus size={16} />
-        </button>
+        <h3>Assets on Algorand {networkLabel(props.network)}</h3>
+        <div className="asset-heading-actions">
+          <button
+            type="button"
+            className="icon-btn"
+            title="Refresh asset balances"
+            aria-label="Refresh asset balances"
+            onClick={() => setRefresh((value) => value + 1)}
+          >
+            <RefreshCw size={16} />
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            title="Opt in to an asset"
+            aria-label="Opt in to an asset"
+            onClick={() => {
+              setAdding(!adding);
+              setSelected(null);
+            }}
+          >
+            <Plus size={16} />
+          </button>
+        </div>
       </div>
       {selected ? (
         <>
@@ -127,7 +152,30 @@ export default function AlgorandAssets(props: Props) {
       ) : (
         <>
           {holdings === null && !error ? <p role="status">Loading assets...</p> : null}
-          {holdings?.length === 0 ? <p className="hint">No opted-in assets</p> : null}
+          {notOptedIn.map((asset) => (
+            <div className="asset-row" key={asset.id}>
+              <div>
+                <strong>
+                  <AssetLogo assetId={asset.id} network={props.network} />
+                  {asset.symbol}
+                </strong>
+                <p className="hint">ID {asset.id} · Curated</p>
+                <span>Not opted in</span>
+              </div>
+              <button
+                type="button"
+                className="secondary"
+                disabled={busy}
+                aria-label={`Opt in to ${asset.symbol}`}
+                onClick={() => void lookup(asset.id)}
+              >
+                Opt in
+              </button>
+            </div>
+          ))}
+          {holdings?.length === 0 && notOptedIn.length === 0 ? (
+            <p className="hint">No opted-in assets</p>
+          ) : null}
           {holdings?.map((holding) => (
             <div className="asset-row" key={holding.id}>
               <div>
@@ -173,28 +221,32 @@ export default function AlgorandAssets(props: Props) {
                 void lookup();
               }}
             >
-              <label htmlFor="preferred-asset">
-                <AssetLogo assetId={assetId} network={props.network} />
-                Preferred asset
-              </label>
-              <select
-                id="preferred-asset"
-                value={
-                  CURATED_ASSETS.some(
-                    (asset) => asset.network === props.network && asset.id === assetId,
-                  )
-                    ? assetId
-                    : ''
-                }
-                onChange={(event) => setAssetId(event.target.value)}
-              >
-                <option value="">Custom asset ID</option>
-                {CURATED_ASSETS.filter((asset) => asset.network === props.network).map((asset) => (
-                  <option key={asset.id} value={asset.id}>
-                    {asset.symbol} · {asset.id}
-                  </option>
-                ))}
-              </select>
+              {suggested.length ? (
+                <>
+                  <label htmlFor="preferred-asset">
+                    <AssetLogo assetId={assetId} network={props.network} />
+                    Preferred asset
+                  </label>
+                  <select
+                    id="preferred-asset"
+                    value={
+                      CURATED_ASSETS.some(
+                        (asset) => asset.network === props.network && asset.id === assetId,
+                      )
+                        ? assetId
+                        : ''
+                    }
+                    onChange={(event) => setAssetId(event.target.value)}
+                  >
+                    <option value="">Custom asset ID</option>
+                    {suggested.map((asset) => (
+                      <option key={asset.id} value={asset.id}>
+                        {asset.symbol} · {asset.id}
+                      </option>
+                    ))}
+                  </select>
+                </>
+              ) : null}
               <label htmlFor="asset-id">Asset ID</label>
               <input
                 id="asset-id"

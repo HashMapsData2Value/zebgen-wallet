@@ -130,23 +130,42 @@ const asaHoldings = [
 
 test('ASA list preserves zero/frozen/unverified holdings and only suggests assets on the selected network', () => {
   const testnet = render('AlgorandAssets', { address: algo, network: 'testnet' }, '', {
-    0: asaHoldings,
-    2: true,
+    holdings: asaHoldings,
+    adding: true,
   });
+  assert.match(testnet, /Assets on Algorand testnet/);
+  assert.match(testnet, /aria-label="Refresh asset balances"/);
   assert.match(testnet, /ID 10458941.*Curated/);
   assert.match(testnet, /ID 12345.*Unverified asset.*Frozen/);
   assert.match(testnet, /18446744073709551615 atomic units/);
   assert.match(testnet, /disabled=""[^>]*aria-label="Send USDC"/);
   assert.match(testnet, /disabled=""[^>]*aria-label="Send Arbitrary ASA"/);
-  assert.match(testnet, /option value="10458941"/);
-  assert.doesNotMatch(testnet, /option value="31566704"|GOLD\$|SILVER\$/);
+  assert.doesNotMatch(testnet, /Not opted in|aria-label="Opt in to USDC"/);
+  assert.doesNotMatch(testnet, /Preferred asset|option value=/);
   const mainnet = render('AlgorandAssets', { address: algo, network: 'mainnet' }, '', {
-    0: [],
-    2: true,
+    holdings: [],
+    adding: true,
   });
-  for (const id of ['31566704', '246516580', '246519683'])
+  for (const id of ['246516580', '246519683'])
     assert.match(mainnet, new RegExp(`option value="${id}"`));
-  assert.doesNotMatch(mainnet, /10458941/);
+  assert.doesNotMatch(mainnet, /option value="31566704"|10458941/);
+});
+
+test('USDC for the selected network is always listed, with opt-in when not held', () => {
+  for (const [network, id] of [
+    ['testnet', '10458941'],
+    ['mainnet', '31566704'],
+  ]) {
+    const html = render('AlgorandAssets', { address: algo, network }, '', { holdings: [] });
+    assert.match(html, new RegExp(`ID ${id} · Curated`));
+    assert.match(html, /Not opted in/);
+    assert.match(html, /aria-label="Opt in to USDC"/);
+    assert.doesNotMatch(html, /No opted-in assets/);
+  }
+  assert.doesNotMatch(
+    render('AlgorandAssets', { address: algo, network: 'testnet' }, '', { holdings: null }),
+    /Not opted in/,
+  );
 });
 
 test('ASA review separates asset quantity, ALGO fees and the opt-in reserve', () => {
@@ -446,8 +465,8 @@ test('Chromium renders green and red focused outlines with no mobile overflow', 
     for (const width of [360, 390, 1100]) {
       await page.setViewportSize({ width, height: 844 });
       const assets = render('AlgorandAssets', { address: algo, network: 'testnet' }, '', {
-        0: asaHoldings,
-        2: true,
+        holdings: asaHoldings,
+        adding: true,
       });
       await page.setContent(
         `<style>body{margin:0}*{box-sizing:border-box}${css}</style><main class="popup-root">${assets}</main>`,
