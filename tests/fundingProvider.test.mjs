@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import algosdk from 'algosdk';
-import bitcoinArtifact from '../lib/bitcoin/contracts/NativeLeakSwap.json' with { type: 'json' };
+import bitcoinArtifact from '../lib/contracts/LeakSwapSecp256k1.json' with { type: 'json' };
 import { rejectGenericDeployment } from '../lib/swap/deployment.ts';
 
 import {

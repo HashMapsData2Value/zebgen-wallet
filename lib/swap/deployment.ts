@@ -13,8 +13,7 @@ import {
   MIN_DEPOSIT_WINDOW_ROUNDS,
 } from 'leakswap-utils/dist/swapTiming.js';
 import { bitcoinContractArtifact } from '../bitcoin/deployment.ts';
-import moneroArtifact from '../contracts/LeakSwap.arc56.json' with { type: 'json' };
-import moneroAsaArtifact from '../contracts/AsaLeakSwap.json' with { type: 'json' };
+import { swapContract, type SwapContract } from './contracts.ts';
 
 // Everything the escrow creation needs from a signed agreement, independent of the curve family.
 export interface SwapDeployTerms {
@@ -78,13 +77,17 @@ export function bitcoinDeployTerms(agreement: BitcoinSwapAgreement): SwapDeployT
       decimals: 8,
       confirmations: offer.policy.confirmations,
     },
-    artifact: {
-      approval: contract.approvalProgram,
-      clear: contract.clearProgram,
-      globalInts: contract.globalInts,
-      globalBytes: contract.globalBytes,
-      extraPages: contract.extraPages,
-    },
+    artifact: deployedArtifact(contract),
+  };
+}
+
+function deployedArtifact(contract: SwapContract): SwapDeployTerms['artifact'] {
+  return {
+    approval: contract.approvalProgram,
+    clear: contract.clearProgram,
+    globalInts: contract.globalInts,
+    globalBytes: contract.globalBytes,
+    extraPages: contract.extraPages,
   };
 }
 
@@ -93,9 +96,7 @@ export async function moneroDeployTerms(agreement: SwapAgreement): Promise<SwapD
   assertRoundDeadlines(offer);
   if (offer.t1 - offer.t0 < MIN_CLAIM_WINDOW_ROUNDS)
     throw new Error('The agreed ALGO claim window is shorter than 60 minutes.');
-  const contract = 'asset' in offer ? moneroAsaArtifact : moneroArtifact;
-  const schema = 'schema' in contract ? contract.schema : contract.state.schema;
-  const size = decode(contract.byteCode.approval).length + decode(contract.byteCode.clear).length;
+  const contract = swapContract('asset' in offer ? 'asa-ed25519' : 'algo-ed25519');
   return {
     digest: await offerDigest(offer),
     journalPrefix: 'leakswapDeployment',
@@ -117,13 +118,7 @@ export async function moneroDeployTerms(agreement: SwapAgreement): Promise<SwapD
       amount: offer.xmrAmount,
       decimals: 12,
     },
-    artifact: {
-      approval: contract.byteCode.approval,
-      clear: contract.byteCode.clear,
-      globalInts: schema.global.ints,
-      globalBytes: schema.global.bytes,
-      extraPages: Math.max(0, Math.ceil(size / 2048) - 1),
-    },
+    artifact: deployedArtifact(contract),
   };
 }
 

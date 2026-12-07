@@ -7,7 +7,8 @@ import algosdk from 'algosdk';
 import * as contractActions from '../lib/swap/contractActions.ts';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import { ed25519 } from '@noble/curves/ed25519.js';
-import { assembleTeal } from '../lib/wallet/tealAssembler.ts';
+import { swapContract } from '../lib/swap/contracts.ts';
+import { sponsorFromParts } from '../lib/swap/sponsorLogicSig.ts';
 import { leakySign } from '../lib/wallet/leakySign.ts';
 import { validateProviderRequest } from '../lib/provider/fundingValidation.ts';
 import {
@@ -18,13 +19,7 @@ import { assertAgreementState } from 'leakswap-utils/dist/swapAgreement.js';
 
 const algod = new algosdk.Algodv2('a'.repeat(64), 'http://127.0.0.1', 4001);
 const kmd = new algosdk.Kmd('a'.repeat(64), 'http://127.0.0.1', 4002);
-const artifact = JSON.parse(
-  readFileSync(new URL('../lib/contracts/LeakSwap.arc56.json', import.meta.url), 'utf8'),
-);
-const template = readFileSync(
-  new URL('../lib/contracts/FeeSponsorLSig.teal', import.meta.url),
-  'utf8',
-);
+const artifact = swapContract('algo-ed25519');
 const code = ts.transpileModule(
   readFileSync(new URL('../lib/wallet/settleLeakSwap.ts', import.meta.url), 'utf8'),
   {
@@ -102,8 +97,8 @@ try {
         'createApplication(byte[],account,byte[],uint64,uint64)void',
       ),
       methodArgs: [aliKey, xin.addr, xinKey, BigInt(t0), BigInt(t1)],
-      approvalProgram: new Uint8Array(Buffer.from(artifact.byteCode.approval, 'base64')),
-      clearProgram: new Uint8Array(Buffer.from(artifact.byteCode.clear, 'base64')),
+      approvalProgram: new Uint8Array(Buffer.from(artifact.approvalProgram, 'base64')),
+      clearProgram: new Uint8Array(Buffer.from(artifact.clearProgram, 'base64')),
       numGlobalInts: 3,
       numGlobalByteSlices: 4,
       numLocalInts: 0,
@@ -114,15 +109,11 @@ try {
     const appId = (await algod.pendingTransactionInformation(deployed.txIDs[0]).do())
       .applicationIndex;
     assert.ok(appId);
-    const values = {
-      TMPL_APP_ID: appId.toString(),
-      TMPL_ALI_ADDR: `0x${bytesToHex(ali.addr.publicKey)}`,
-      TMPL_XIN_ADDR: `0x${bytesToHex(xin.addr.publicKey)}`,
-    };
-    const sponsor = new algosdk.LogicSigAccount(
-      assembleTeal(
-        template.replace(/\bTMPL_(?:APP_ID|ALI_ADDR|XIN_ADDR)\b/g, (token) => values[token]),
-      ),
+    const sponsor = sponsorFromParts(
+      artifact.sponsor.parts,
+      BigInt(appId),
+      ali.addr.toString(),
+      xin.addr.toString(),
     );
     await pay(ali.addr, ali.sk, algosdk.getApplicationAddress(appId), 5000000n);
     await pay(ali.addr, ali.sk, sponsor.address(), 209000n);
@@ -189,11 +180,11 @@ try {
           const app = await algod.getApplicationByID(appId).do();
           assert.equal(
             Buffer.from(app.params.approvalProgram).toString('base64'),
-            artifact.byteCode.approval,
+            artifact.approvalProgram,
           );
           assert.equal(
             Buffer.from(app.params.clearStateProgram).toString('base64'),
-            artifact.byteCode.clear,
+            artifact.clearProgram,
           );
           const value = (name) =>
             app.params.globalState.find((entry) => new TextDecoder().decode(entry.key) === name)

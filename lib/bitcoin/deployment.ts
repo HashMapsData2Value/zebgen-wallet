@@ -3,15 +3,14 @@ import {
   verifyBitcoinSwapAgreement,
   type BitcoinSwapAgreement,
 } from 'leakswap-utils/dist/bitcoinSwapHandshake.js';
-import artifact from './contracts/NativeLeakSwap.json' with { type: 'json' };
-import asaArtifact from './contracts/AsaLeakSwap.json' with { type: 'json' };
+import { swapContract } from '../swap/contracts.ts';
 
 export function bitcoinContractArtifact(
   contract: BitcoinSwapAgreement['offer']['payload']['escrow']['contract'],
 ) {
-  if (contract === 'algo-secp256k1') return artifact;
-  if (contract === 'asa-secp256k1') return asaArtifact;
-  throw new Error('Unsupported Bitcoin escrow contract.');
+  if (contract !== 'algo-secp256k1' && contract !== 'asa-secp256k1')
+    throw new Error('Unsupported Bitcoin escrow contract.');
+  return swapContract(contract);
 }
 
 const decode = (value: string) =>

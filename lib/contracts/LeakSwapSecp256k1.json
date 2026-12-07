@@ -2,8 +2,8 @@
   "version": 1,
   "contract": "algo-secp256k1",
   "provenance": {
-    "commit": "9065582674c3afd795a9d2f283b867882b286661",
-    "tree": "31994929b78da3353791d204206b8d1a36011e12",
+    "commit": "5faf4cc4eb0d82a7eefd22b4380183595d1f397a",
+    "tree": "d5f3bdf220c6e3b5ee1e086c6314dbfe39bf68c8",
     "compiler": "@algorandfoundation/puya-ts@1.0.0-beta.71",
     "approvalSha256": "6a003241d12dd0ace1be2a34a322d8eefc8649a6a88c76c283c04dbaf0e5ae99",
     "clearSha256": "d17be8c9ad6dedb5b4394a8fdc00273a4deb4725415ff8ce151a12544b4a280a"

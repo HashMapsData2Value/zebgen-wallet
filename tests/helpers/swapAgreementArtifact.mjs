@@ -2,29 +2,16 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import algosdk from 'algosdk';
-import { bytesToHex } from '@noble/hashes/utils.js';
-import { assembleTeal } from '../../lib/wallet/tealAssembler.ts';
 import * as sponsorLogicSig from '../../lib/swap/sponsorLogicSig.ts';
+import * as contracts from '../../lib/swap/contracts.ts';
 
 const moduleUrl = new URL('../../lib/wallet/swapAgreementArtifact.ts', import.meta.url);
-export const canonical = JSON.parse(
-  readFileSync(new URL('../contracts/LeakSwap.arc56.json', moduleUrl), 'utf8'),
-);
-export const asaCanonical = JSON.parse(
-  readFileSync(new URL('../contracts/AsaLeakSwap.json', moduleUrl), 'utf8'),
-);
-export const template = readFileSync(
-  new URL('../contracts/FeeSponsorLSig.teal', moduleUrl),
-  'utf8',
-);
+export const canonical = contracts.swapContract('algo-ed25519');
+export const asaCanonical = contracts.swapContract('asa-ed25519');
 const modules = {
   algosdk,
-  '@noble/hashes/utils.js': { bytesToHex },
-  './tealAssembler': { assembleTeal },
   '../swap/sponsorLogicSig': sponsorLogicSig,
-  '../contracts/LeakSwap.arc56.json': canonical,
-  '../contracts/AsaLeakSwap.json': asaCanonical,
-  '../contracts/FeeSponsorLSig.teal?raw': template,
+  '../swap/contracts': contracts,
   '../provider/base64': { bytesToBase64: (bytes) => Buffer.from(bytes).toString('base64') },
 };
 export const artifactApi = {};
@@ -49,7 +36,7 @@ runInNewContext(
 
 export function programs(artifact) {
   return {
-    approvalProgram: new Uint8Array(Buffer.from(artifact.byteCode.approval, 'base64')),
-    clearStateProgram: new Uint8Array(Buffer.from(artifact.byteCode.clear, 'base64')),
+    approvalProgram: new Uint8Array(Buffer.from(artifact.approvalProgram, 'base64')),
+    clearStateProgram: new Uint8Array(Buffer.from(artifact.clearProgram, 'base64')),
   };
 }

@@ -1,7 +1,7 @@
 {
   "algodVersion": "4.7.4",
   "templateSha256": "1d181c13056443eb9c59fcce8e52c7a3676b3ba23c3ca1cf3f1d00459ad3e4db",
-  "note": "Compiled by algod from lib/contracts/FeeSponsorLSig.teal; regenerate only when the template changes.",
+  "note": "Compiled by algod from the protocol FeeSponsorLSig.teal; an independent check of the bundled native sponsor parts.",
   "vectors": [
     {
       "appId": "1",

@@ -1,23 +1,15 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import test from 'node:test';
 import ts from 'typescript';
 import algosdk from 'algosdk';
-import { bytesToHex } from '@noble/hashes/utils.js';
-import { assembleTeal } from '../lib/wallet/tealAssembler.ts';
 import * as sponsorLogicSig from '../lib/swap/sponsorLogicSig.ts';
+import * as contracts from '../lib/swap/contracts.ts';
 
-const artifactPath = '../contracts/';
 const moduleUrl = new URL('../lib/wallet/swapAgreementArtifact.ts', import.meta.url);
-const canonical = JSON.parse(
-  readFileSync(new URL(`${artifactPath}LeakSwap.arc56.json`, moduleUrl), 'utf8'),
-);
-const template = readFileSync(new URL(`${artifactPath}FeeSponsorLSig.teal`, moduleUrl), 'utf8');
-const asaCanonical = JSON.parse(
-  readFileSync(new URL(`${artifactPath}AsaLeakSwap.json`, moduleUrl), 'utf8'),
-);
+const canonical = contracts.swapContract('algo-ed25519');
+const asaCanonical = contracts.swapContract('asa-ed25519');
 const compiled = ts.transpileModule(readFileSync(moduleUrl, 'utf8'), {
   compilerOptions: {
     module: ts.ModuleKind.CommonJS,
@@ -28,12 +20,8 @@ const compiled = ts.transpileModule(readFileSync(moduleUrl, 'utf8'), {
 const api = {};
 const modules = {
   algosdk,
-  './tealAssembler': { assembleTeal },
   '../swap/sponsorLogicSig': sponsorLogicSig,
-  '@noble/hashes/utils.js': { bytesToHex },
-  [`${artifactPath}LeakSwap.arc56.json`]: canonical,
-  [`${artifactPath}AsaLeakSwap.json`]: asaCanonical,
-  [`${artifactPath}FeeSponsorLSig.teal?raw`]: template,
+  '../swap/contracts': contracts,
   '../provider/base64': {
     bytesToBase64: (bytes) => Buffer.from(bytes).toString('base64'),
     base64ToBytes: (text) => new Uint8Array(Buffer.from(text, 'base64')),
@@ -50,11 +38,8 @@ runInNewContext(compiled, {
 });
 
 test('deployment supports only canonical round programs, not legacy or modified programs', () => {
-  const approvalSource = Buffer.from(canonical.source.approval, 'base64').toString();
-  assert.match(approvalSource, /global Round/);
-  assert.doesNotMatch(approvalSource, /global LatestTimestamp/);
-  const approval = Buffer.from(canonical.byteCode.approval, 'base64');
-  const clear = Buffer.from(canonical.byteCode.clear, 'base64');
+  const approval = Buffer.from(canonical.approvalProgram, 'base64');
+  const clear = Buffer.from(canonical.clearProgram, 'base64');
   const treasury = algosdk.decodeAddress(
     'KMRBWAK47LNYSDWH2FW3Q7BLZFXKHXURZG3SVUONHBHG5MPBNB2PIZKZBA',
   ).publicKey;
@@ -79,14 +64,6 @@ test('deployment supports only canonical round programs, not legacy or modified 
   );
 });
 
-test('wallet sponsor template matches the canonical protocol artifact', () => {
-  const { templateSha256 } = JSON.parse(
-    readFileSync(new URL('./sponsorVectors.json', import.meta.url), 'utf8'),
-  );
-  assert.match(templateSha256, /^[0-9a-f]{64}$/);
-  assert.equal(createHash('sha256').update(template).digest('hex'), templateSha256);
-});
-
 test('wallet derives exact sponsor bytes and addresses locally without a node compiler', () => {
   const { vectors } = JSON.parse(
     readFileSync(new URL('./sponsorVectors.json', import.meta.url), 'utf8'),
@@ -107,10 +84,10 @@ test('wallet derives exact sponsor bytes and addresses locally without a node co
 
 test('ASA and ALGO signed agreements authorize only their own exact contract variant', () => {
   const asaAgreement = { offer: { payload: { contract: 'asa' } } };
-  const asaApproval = Buffer.from(asaCanonical.byteCode.approval, 'base64');
-  const asaClear = Buffer.from(asaCanonical.byteCode.clear, 'base64');
-  const algoApproval = Buffer.from(canonical.byteCode.approval, 'base64');
-  const algoClear = Buffer.from(canonical.byteCode.clear, 'base64');
+  const asaApproval = Buffer.from(asaCanonical.approvalProgram, 'base64');
+  const asaClear = Buffer.from(asaCanonical.clearProgram, 'base64');
+  const algoApproval = Buffer.from(canonical.approvalProgram, 'base64');
+  const algoClear = Buffer.from(canonical.clearProgram, 'base64');
   assert.doesNotThrow(() => api.assertAgreementPrograms(asaApproval, asaClear, asaAgreement));
   assert.throws(
     () => api.assertAgreementPrograms(asaApproval, asaClear),

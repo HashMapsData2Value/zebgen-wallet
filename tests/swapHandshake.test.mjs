@@ -15,8 +15,8 @@ import {
   bitcoinSwapSponsor,
   assertBitcoinFundingJournal,
 } from '../lib/bitcoin/funding.ts';
-import nativeArtifact from '../lib/bitcoin/contracts/NativeLeakSwap.json' with { type: 'json' };
-import asaArtifact from '../lib/bitcoin/contracts/AsaLeakSwap.json' with { type: 'json' };
+import nativeArtifact from '../lib/contracts/LeakSwapSecp256k1.json' with { type: 'json' };
+import asaArtifact from '../lib/contracts/AsaLeakSwapSecp256k1.json' with { type: 'json' };
 import { assertBitcoinSwapApplication } from '../lib/bitcoin/deployment.ts';
 import {
   assertDeploymentJournal,

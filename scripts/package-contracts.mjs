@@ -1,54 +1,69 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
+// Compiles every LeakSwap escrow Zebgen deploys, and the swap page verifies, from the
+// protocol commit pinned in vendor/leakswap-utils.json. Run with --check to verify the bundled
+// files instead of writing them.
 const root = resolve(import.meta.dirname, '..');
 const protocol = resolve(root, '../leakswap-all/leakswap-protocol');
-const project = join(protocol, 'algorand/projects/algorand');
 const git = (...args) => execFileSync('git', args, { cwd: protocol, encoding: 'utf8' }).trim();
-const provenance = JSON.parse(readFileSync(join(root, 'vendor/leakswap-utils.json'), 'utf8'));
-const commit = git('rev-parse', 'HEAD');
-assert.equal(
-  commit,
-  provenance.commit,
-  'Contract source must match the pinned shared library commit',
-);
-assert.equal(
-  git(
-    'status',
-    '--porcelain',
-    '--untracked-files=all',
-    '--',
-    'algorand/projects/algorand/smart_contracts',
-  ),
-  '',
-  'Commit contract source before packaging',
+const { commit } = JSON.parse(readFileSync(join(root, 'vendor/leakswap-utils.json'), 'utf8'));
+const directory = mkdtempSync(join(tmpdir(), 'zebgen-contracts-'));
+// A detached checkout of the pinned commit, so local protocol edits never reach the bundle.
+const checkout = join(directory, 'protocol');
+git('worktree', 'add', '--detach', checkout, commit);
+const project = join(checkout, 'algorand/projects/algorand');
+symlinkSync(
+  join(protocol, 'algorand/projects/algorand/node_modules'),
+  join(project, 'node_modules'),
 );
 const compiler = JSON.parse(
   readFileSync(join(project, 'node_modules/@algorandfoundation/puya-ts/package.json'), 'utf8'),
 );
-const directory = mkdtempSync(join(tmpdir(), 'zebgen-bitcoin-contract-'));
 try {
   for (const spec of [
     {
-      name: 'NativeLeakSwap',
+      name: 'LeakSwap',
+      contract: 'algo-ed25519',
+      source: 'leak_swap',
+      compiled: 'LeakSwap',
+      sponsor: 'leak_swap',
+    },
+    {
+      name: 'AsaLeakSwap',
+      contract: 'asa-ed25519',
+      source: 'leak_swap_asa',
+      compiled: 'AsaLeakSwap',
+      sponsor: 'leak_swap_asa',
+    },
+    {
+      name: 'LeakSwapSecp256k1',
       contract: 'algo-secp256k1',
       source: 'leak_swap_secp256k1',
       compiled: 'LeakSwapSecp256k1',
       sponsor: 'leak_swap',
     },
     {
-      name: 'AsaLeakSwap',
+      name: 'AsaLeakSwapSecp256k1',
       contract: 'asa-secp256k1',
       source: 'leak_swap_asa_secp256k1',
       compiled: 'AsaLeakSwapSecp256k1',
       sponsor: 'leak_swap_asa',
     },
   ]) {
-    const destination = join(root, `lib/bitcoin/contracts/${spec.name}.json`);
+    const destination = join(root, `lib/contracts/${spec.name}.json`);
     execFileSync(
       join(project, 'node_modules/.bin/puya-ts'),
       [`smart_contracts/${spec.source}/contract.algo.ts`, '--out-dir', directory],
@@ -60,7 +75,7 @@ try {
     const approval = Buffer.from(compiled.byteCode.approval, 'base64');
     const clear = Buffer.from(compiled.byteCode.clear, 'base64');
     assert.ok(approval.length > 100 && clear.length > 0);
-    if (spec.contract === 'algo-secp256k1')
+    if (spec.contract.startsWith('algo-'))
       assert.deepEqual(compiled.state.schema.global, { ints: 3, bytes: 4 });
     assert.deepEqual(compiled.state.schema.local, { ints: 0, bytes: 0 });
     const encode = (value) => {
@@ -127,7 +142,7 @@ try {
       contract: spec.contract,
       provenance: {
         commit,
-        tree: git('rev-parse', 'HEAD:algorand/projects/algorand/smart_contracts'),
+        tree: git('rev-parse', `${commit}:algorand/projects/algorand/smart_contracts`),
         compiler: `${compiler.name}@${compiler.version}`,
         approvalSha256: createHash('sha256').update(approval).digest('hex'),
         clearSha256: createHash('sha256').update(clear).digest('hex'),
@@ -140,33 +155,15 @@ try {
       sponsor: { parts: parts.map((part) => part.toString('hex')), fixtures },
     };
     assert.ok(artifact.extraPages <= 3, 'Contract exceeds AVM program page budget');
-    assert.equal(git('rev-parse', 'HEAD'), commit);
-    assert.equal(
-      git(
-        'status',
-        '--porcelain',
-        '--untracked-files=all',
-        '--',
-        'algorand/projects/algorand/smart_contracts',
-      ),
-      '',
-      'Contract source changed during compilation',
-    );
     if (process.argv.includes('--check')) {
       assert.deepEqual(
         JSON.parse(readFileSync(destination, 'utf8')),
         artifact,
-        'Bundled Bitcoin contract differs from pinned source',
+        `Bundled ${spec.name} contract differs from the pinned protocol source`,
       );
-      console.log(
-        `Bundled ${spec.name} Bitcoin contract matches pinned source and local compiler.`,
-      );
+      console.log(`Bundled ${spec.name} contract matches the pinned protocol source.`);
     } else {
-      assert.equal(
-        process.argv.length,
-        2,
-        'Usage: node scripts/package-bitcoin-contract.mjs [--check]',
-      );
+      assert.equal(process.argv.length, 2, 'Usage: node scripts/package-contracts.mjs [--check]');
       mkdirSync(dirname(destination), { recursive: true });
       writeFileSync(destination, JSON.stringify(artifact, null, 2) + '\n');
       console.log(
@@ -175,5 +172,6 @@ try {
     }
   }
 } finally {
+  git('worktree', 'remove', '--force', checkout);
   rmSync(directory, { recursive: true, force: true });
 }

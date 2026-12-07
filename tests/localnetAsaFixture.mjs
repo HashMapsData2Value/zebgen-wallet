@@ -9,12 +9,9 @@ const root = resolve(import.meta.dirname, '..');
 const workspace = resolve(root, '..');
 const privateRoot = resolve(workspace, 'leakswap-all/leakswap-private');
 const protocol = resolve(workspace, 'leakswap-all/leakswap-protocol');
+// The wallet and the swap page both read the bundled contracts from these files.
 const walletArtifact = resolve(root, 'lib/contracts/AsaLeakSwap.json');
-const bitcoinArtifact = resolve(root, 'lib/bitcoin/contracts/AsaLeakSwap.json');
-const pageArtifact = resolve(
-  privateRoot,
-  'vendor/leakswap-protocol/algorand/projects/algorand/smart_contracts/artifacts/leak_swap_asa/AsaLeakSwap.arc56.json',
-);
+const bitcoinArtifact = resolve(root, 'lib/contracts/AsaLeakSwapSecp256k1.json');
 const pageContract = resolve(privateRoot, 'swap-page/src/Swap/leakSwapContract.ts');
 const pageBudget = resolve(privateRoot, 'swap-page/src/Swap/fundingBudget.ts');
 const walletTreasury = resolve(root, 'lib/swap/contractActions.ts');
@@ -109,18 +106,15 @@ export function createLocalnetAsaPlugin(fixture) {
     },
     load(id) {
       const path = id.split('?')[0];
-      if (bitcoin && path === bitcoinArtifact) {
-        const original = JSON.parse(readFileSync(path, 'utf8'));
-        return JSON.stringify({
-          ...original,
-          approvalProgram: fixture.artifact.byteCode.approval,
-          clearProgram: fixture.artifact.byteCode.clear,
-        });
-      }
-      if (bitcoin) return null;
-      if (path !== walletArtifact && path !== pageArtifact) return null;
-      const original = JSON.parse(readFileSync(path, 'utf8'));
-      return JSON.stringify({ ...original, byteCode: fixture.artifact.byteCode });
+      if (path !== (bitcoin ? bitcoinArtifact : walletArtifact)) return null;
+      const { approval, clear } = fixture.artifact.byteCode;
+      const size = Buffer.from(approval, 'base64').length + Buffer.from(clear, 'base64').length;
+      return JSON.stringify({
+        ...JSON.parse(readFileSync(path, 'utf8')),
+        approvalProgram: approval,
+        clearProgram: clear,
+        extraPages: Math.max(0, Math.ceil(size / 2048) - 1),
+      });
     },
     transform(code, id) {
       const path = id.split('?')[0];

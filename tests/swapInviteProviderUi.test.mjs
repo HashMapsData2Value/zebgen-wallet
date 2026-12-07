@@ -534,8 +534,8 @@ test(
               id: 123,
               params: {
                 creator: sender,
-                'approval-program': asaCanonical.byteCode.approval,
-                'clear-state-program': asaCanonical.byteCode.clear,
+                'approval-program': asaCanonical.approvalProgram,
+                'clear-state-program': asaCanonical.clearProgram,
                 'global-state': globalState,
                 'global-state-schema': { 'num-uint': 6, 'num-byte-slice': 4 },
               },
@@ -590,8 +590,8 @@ test(
             },
             {
               globalState,
-              approval: asaCanonical.byteCode.approval,
-              clear: asaCanonical.byteCode.clear,
+              approval: asaCanonical.approvalProgram,
+              clear: asaCanonical.clearProgram,
               sender,
               sponsor: sponsor.address().toString(),
             },
