@@ -86,6 +86,8 @@ await run(
   wallet,
 );
 
+await run('wallet modules in headless Chromium', 'npm', ['run', 'test:browser'], wallet);
+
 if (!flags.has('--unit')) {
   const { createServer } = await import(
     pathToFileURL(resolve(page, 'node_modules/vite/dist/node/index.js')).href
