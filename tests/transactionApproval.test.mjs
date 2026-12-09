@@ -458,6 +458,7 @@ test('trusted deposit submit reserves once across concurrent approvals and worke
     const seedVault = load('seedVault', {}, globals);
     let relays = 0;
     let precheckFails = false;
+    let funded = false;
     const target = {
       binding: {
         agreementDigest: 'ab'.repeat(32),
@@ -485,6 +486,10 @@ test('trusted deposit submit reserves once across concurrent approvals and worke
               return target;
             },
             assertSameDepositTarget: (expected, current) => assert.deepEqual(expected, current),
+            assertDepositAddressUnfunded: async (current) => {
+              assert.equal(current, target);
+              if (funded) throw new Error('This swap deposit address has already received funds.');
+            },
           },
           './moneroActivity': { activityScope: () => ({}), saveMoneroActivity: async () => {} },
           './algoWallet': {
@@ -531,6 +536,13 @@ test('trusted deposit submit reserves once across concurrent approvals and worke
       (await api.prepareTransaction('tampered', { ...request, recipient: 'attacker' })).ok,
       false,
     );
+    funded = true;
+    assert.match(
+      (await api.prepareTransaction('funded', request)).error,
+      /already received funds/,
+      'an address another wallet already funded is never reviewed',
+    );
+    funded = false;
     const cancelled = await api.prepareTransaction('cancelled', request);
     assert.equal(cancelled.ok, true);
     api.discardPreparedTransactions('cancelled');
@@ -552,6 +564,11 @@ test('trusted deposit submit reserves once across concurrent approvals and worke
     assert.equal((await api.submitPreparedTransaction('first', first.review.id, 'pin')).ok, false);
     assert.equal(Object.keys(records).length, 0, 'failed prechecks must not reserve');
     precheckFails = false;
+    funded = true;
+    assert.equal((await api.submitPreparedTransaction('first', first.review.id, 'pin')).ok, false);
+    assert.equal(Object.keys(records).length, 0, 'a funded deposit address must not reserve');
+    assert.equal(relays, 0);
+    funded = false;
     const results = await Promise.all([
       api.submitPreparedTransaction('first', first.review.id, 'pin'),
       otherContext.submitPreparedTransaction('second', second.review.id, 'pin'),
@@ -580,6 +597,8 @@ test('trusted deposit submit reserves once across concurrent approvals and worke
         results.some((result) => result.uncertain),
         true,
       );
+    // This Zebgen's own deposit is now on chain: reopening reports it, not a foreign deposit.
+    funded = true;
     const reopened = await open().prepareTransaction('reopened', request);
     assert.equal(reopened.code, 'deposit-exists');
     assert.equal(reopened.attempt.hash, 'a'.repeat(64));

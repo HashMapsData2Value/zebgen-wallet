@@ -52,6 +52,7 @@ import { getBitcoinBackend, getBitcoinEndpoint } from '../networkConnection';
 import { createBitcoinWalletClient, resolveBitcoinBackend } from './walletClient';
 import { listBitcoinWallets, loadBitcoinWallet, withBitcoinWalletSigningKey } from './walletVault';
 import { settlementHistory } from '../../swap/settlementHistory';
+import { SWAP_DEPOSIT_ALREADY_FUNDED } from '../../swap/depositGuard';
 
 export type BitcoinLifecycleAction =
   | 'deposit'
@@ -937,8 +938,7 @@ export async function executeBitcoinDeposit(
           };
         if (destination.outputs.length !== 0)
           throw new Error('A different Bitcoin deposit exists. Do not send another transaction.');
-      } else if (destination.outputs.length !== 0)
-        throw new Error('A second Bitcoin deposit is forbidden.');
+      } else if (destination.outputs.length !== 0) throw new Error(SWAP_DEPOSIT_ALREADY_FUNDED);
       if (
         funding.ready ||
         funding.round + BigInt(owner.agreement.offer.payload.policy.fundingSafetyRounds) >=

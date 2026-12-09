@@ -12,6 +12,7 @@ import { activityScope, saveMoneroActivity, type MoneroActivity } from './monero
 import {
   resolveLeakSwapDeposit,
   assertSameDepositTarget,
+  assertDepositAddressUnfunded,
   type LeakSwapDepositTarget,
 } from './leakSwapDeposit';
 import {
@@ -293,6 +294,7 @@ export async function prepareTransaction(
           request.lockSecret,
         );
         if (existing) return existingDeposit(existing);
+        await assertDepositAddressUnfunded(current);
       }
       relayFunction();
       const material = await unlockMoneroWallet(
@@ -401,6 +403,9 @@ export async function submitPreparedTransaction(
         const { agreementDigest, appId } = transaction.deposit.binding;
         const current = await resolveLeakSwapDeposit({ agreementDigest, appId }, lockSecret);
         assertSameDepositTarget(transaction.deposit, current);
+        // A retry of this Zebgen's own attempt resumes below; anything else must find no funds.
+        if (!(await loadDepositAttempt(browser.storage.local, current.binding, lockSecret)))
+          await assertDepositAddressUnfunded(current);
       }
       activity = {
         ...activityScope(transaction.address, transaction.config),

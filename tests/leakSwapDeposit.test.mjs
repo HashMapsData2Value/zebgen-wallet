@@ -63,6 +63,7 @@ function vault() {
   const offer = {
     deadlineUnit: 'round',
     createdRound: 100,
+    moneroRestoreHeight: 77,
     algoAmount: '5000000',
     xmrAmount: '100000000001',
     t0: 2500,
@@ -90,6 +91,7 @@ function vault() {
     shareMismatch: false,
     fundingShare: false,
     binding: true,
+    receivedAtomic: '0',
   };
   state.wallet = { restoreHeight: 12, restoreNetwork: 'regtest', scanRestoreHeights: {} };
   const calls = [];
@@ -203,8 +205,18 @@ function vault() {
     './moneroWallet': {
       computeCombinedAddressWithPrivateAndPublic: (...args) => {
         assert.deepEqual(args, ['xin-secret', 'xin-view', 'ali-view', 'ali-spend', 'stagenet']);
-        return { combinedAddress: 'derived-combined' };
+        return { combinedAddress: 'derived-combined', combinedPublicSpendKey: 'combined-spend' };
       },
+      combinePrivateSpendKeys: (left, right) => `${left}+${right}`,
+    },
+    '../monero/moneroDaemon': {
+      scanMoneroFunding: async (...args) => {
+        calls.push(['scan', ...args.slice(1)]);
+        return { receivedAtomic: state.receivedAtomic };
+      },
+    },
+    '../swap/depositGuard': {
+      SWAP_DEPOSIT_ALREADY_FUNDED: 'This swap deposit address has already received funds.',
     },
   });
   return { api, state, calls, offer };
@@ -224,6 +236,16 @@ test('wallet derives exact target from verified agreement and funds from normal 
   assert.deepEqual(fixture.calls, ['verified', 'genesis']);
   fixture.api.assertSameDepositTarget(target, target);
   assert.throws(() => fixture.api.assertSameDepositTarget(target, { ...target, walletId: 8 }));
+});
+
+test('deposit is refused once the swap address has received any funds', async () => {
+  const fixture = vault();
+  const target = await fixture.api.resolveLeakSwapDeposit(params, 'pin');
+  await fixture.api.assertDepositAddressUnfunded(target);
+  // View-only: the combined public spend key and both parties' view keys, from the signed height.
+  assert.deepEqual(fixture.calls.at(-1), ['scan', 'combined-spend', 'xin-view+ali-view', 77]);
+  fixture.state.receivedAtomic = '1';
+  await assert.rejects(fixture.api.assertDepositAddressUnfunded(target), /already received funds/);
 });
 
 test('deposit ignores a restore height belonging to a different network', async () => {

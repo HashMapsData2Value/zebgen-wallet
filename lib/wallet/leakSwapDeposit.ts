@@ -8,8 +8,17 @@ import { getMoneroWalletState, unlockMoneroWallet } from './moneroVault';
 import { resolveSwapWalletId } from './swapHandshakeVault';
 import { verifyAgreementApplication } from './swapRecordVault';
 import { assertAgreementPrograms, agreementSponsorAddress } from './swapAgreementArtifact';
-import { agreementSponsorFunding, assertAgreementEscrowFunding } from './swapAgreementTransactions';
-import { computeCombinedAddressWithPrivateAndPublic } from './moneroWallet';
+import {
+  agreementSponsorFunding,
+  assertAgreementEscrowFunding,
+  signedMoneroRestoreHeight,
+} from './swapAgreementTransactions';
+import {
+  combinePrivateSpendKeys,
+  computeCombinedAddressWithPrivateAndPublic,
+} from './moneroWallet';
+import { scanMoneroFunding } from '../monero/moneroDaemon';
+import { SWAP_DEPOSIT_ALREADY_FUNDED } from '../swap/depositGuard';
 import { assertAgreementState } from 'leakswap-utils/dist/swapAgreement.js';
 import { assertSwapFundingTime } from './swapTimingPolicy';
 import { walletRestoreHeight } from '../monero/scanHeight';
@@ -125,7 +134,26 @@ export async function resolveLeakSwapDeposit(
     walletId: wallet.id,
     config: settings.monero,
     restoreHeight: walletRestoreHeight(wallet, settings.monero.network),
+    // View-only scan of the swap deposit address from the signed pre-deposit height.
+    fundingScan: {
+      publicSpendKey: combined.combinedPublicSpendKey,
+      privateViewKey: combinePrivateSpendKeys(share.privateViewKey, offer.aliPrivateViewKey),
+      restoreHeight: signedMoneroRestoreHeight(offer),
+    },
   };
+}
+
+// An address that has received anything is already funded; Zebgen never sends a second deposit.
+// The scan sees confirmed outputs only, so an unconfirmed payment from another wallet is missed.
+export async function assertDepositAddressUnfunded(target: LeakSwapDepositTarget): Promise<void> {
+  const { publicSpendKey, privateViewKey, restoreHeight } = target.fundingScan;
+  const funding = await scanMoneroFunding(
+    target.config,
+    publicSpendKey,
+    privateViewKey,
+    restoreHeight,
+  );
+  if (BigInt(funding.receivedAtomic) > 0n) throw new Error(SWAP_DEPOSIT_ALREADY_FUNDED);
 }
 
 export type LeakSwapDepositTarget = Awaited<ReturnType<typeof resolveLeakSwapDeposit>>;
