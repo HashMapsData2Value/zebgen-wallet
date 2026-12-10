@@ -18,7 +18,7 @@ export interface FakeAccount {
 }
 
 // An Algorand node at the HTTP boundary: the real algosdk client and Zebgen code talk to it.
-export class FakeAlgod {
+export class AlgorandNode {
   static readonly origin = 'http://127.0.0.1:4999';
   genesisId: string;
   genesisHash: string;
@@ -33,12 +33,12 @@ export class FakeAlgod {
       network === 'testnet'
         ? 'SGO1GKSzyE7IEPItTxCByw9x8FmnrCDexi9/cOUJOiI='
         : b64(crypto.getRandomValues(new Uint8Array(32)));
-    serveOrigin(FakeAlgod.origin, (request) => this.handle(request));
+    serveOrigin(AlgorandNode.origin, (request) => this.handle(request));
   }
 
   // The same chain served afresh, so a test's changes never leak into another test.
-  clone(): FakeAlgod {
-    const copy = new FakeAlgod(this.network);
+  clone(): AlgorandNode {
+    const copy = new AlgorandNode(this.network);
     copy.genesisHash = this.genesisHash;
     copy.round = this.round;
     copy.applications = structuredClone(this.applications);
@@ -117,7 +117,7 @@ export class FakeAlgod {
         })),
       });
     }
-    return json({ message: `FakeAlgod has no route for ${path}` }, 404);
+    return json({ message: `AlgorandNode has no route for ${path}` }, 404);
   }
 
   appAddress(appId: bigint): string {

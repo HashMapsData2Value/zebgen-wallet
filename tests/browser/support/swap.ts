@@ -8,7 +8,7 @@ import {
   MIN_CLAIM_WINDOW_ROUNDS,
   MIN_DEPOSIT_WINDOW_ROUNDS,
 } from '../../../lib/wallet/swapTimingPolicy';
-import { FakeAlgod } from './algod';
+import { AlgorandNode } from './algorandNode';
 import { moneroNode } from './moneroNode';
 import { restoreZebgen, snapshotZebgen, wipeZebgen } from './setup';
 import { SECRET, connectZebgen, installZebgen, type FundingWalletOptions } from './zebgen';
@@ -47,7 +47,7 @@ export async function acceptedSwap(options: SwapOptions = {}) {
 // Ali signs an invite, Zebgen is reinstalled as Xin, who accepts it.
 async function buildAcceptedSwap({ asa = false, xinWallet = {} }: SwapOptions) {
   await wipeZebgen();
-  const algod = new FakeAlgod(asa ? 'testnet' : 'localnet');
+  const algod = new AlgorandNode(asa ? 'testnet' : 'localnet');
   const t0 = algod.round + MIN_DEPOSIT_WINDOW_ROUNDS + 100;
   const t1 = t0 + MIN_CLAIM_WINDOW_ROUNDS + 100;
   const terms = asa

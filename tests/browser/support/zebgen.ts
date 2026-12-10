@@ -8,7 +8,7 @@ import { generateMoneroKeyMaterial } from '../../../lib/monero/wallet/keyMateria
 import { saveMoneroWallet } from '../../../lib/wallet/moneroVault';
 import { onExtensionMessage } from './extension';
 import { moneroNode } from './moneroNode';
-import type { FakeAlgod } from './algod';
+import type { AlgorandNode } from './algorandNode';
 
 export const SECRET = 'correct horse battery staple';
 
@@ -26,7 +26,7 @@ export function connectZebgen(moneroNetwork: string): void {
   onExtensionMessage('monero:probeDaemon', () => ({ ok: true, height: moneroNode.height }));
 }
 
-export async function installZebgen(algod: FakeAlgod, wallet: FundingWalletOptions = {}) {
+export async function installZebgen(algod: AlgorandNode, wallet: FundingWalletOptions = {}) {
   const algorand = cloneAlgorandPreset(algod.network);
   algorand.algod = algod.endpoint;
   // The Monero network Zebgen pairs with each Algorand network for swaps.
