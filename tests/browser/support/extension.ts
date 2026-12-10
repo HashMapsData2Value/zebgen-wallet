@@ -1,7 +1,10 @@
 // The WebExtension API surface Zebgen uses, backed by in-memory storage that tests reset.
 type Items = Record<string, unknown>;
 
-function storageArea() {
+// Switches a test flips to model a full disk or a revoked host permission.
+export const extensionFaults = { failWrites: false, hostPermission: true };
+
+export function storageArea() {
   let items: Items = {};
   return {
     async get(keys?: null | string | string[] | Items) {
@@ -13,6 +16,7 @@ function storageArea() {
       );
     },
     async set(values: Items) {
+      if (extensionFaults.failWrites) throw new Error('QUOTA_BYTES quota exceeded');
       items = { ...items, ...structuredClone(values) };
     },
     async remove(keys: string | string[]) {
@@ -40,6 +44,7 @@ export const browser = {
     session: storageArea(),
     onChanged: listeners,
   },
+  permissions: { contains: async () => extensionFaults.hostPermission },
   runtime: {
     id: 'zebgen-test',
     getURL: (path: string) => `chrome-extension://zebgen-test/${path.replace(/^\//, '')}`,
@@ -54,6 +59,7 @@ export const browser = {
 
 export async function resetExtension(): Promise<void> {
   handlers.clear();
+  Object.assign(extensionFaults, { failWrites: false, hostPermission: true });
   await browser.storage.local.clear();
   await browser.storage.session.clear();
 }

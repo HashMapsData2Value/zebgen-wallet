@@ -21,7 +21,7 @@ import { browser } from 'wxt/browser';
 import * as bip39 from '@scure/bip39';
 import { wordlist } from '@scure/bip39/wordlists/english.js';
 import { moneroNode } from './support/moneroNode';
-import { acceptedSwap, APP_ID, ASA, XMR_AMOUNT } from './support/swap';
+import { acceptedSwap, APP_ID, ASA, XMR_AMOUNT } from './support/moneroSwap';
 import { SECRET } from './support/zebgen';
 
 type Swap = Awaited<ReturnType<typeof acceptedSwap>>;

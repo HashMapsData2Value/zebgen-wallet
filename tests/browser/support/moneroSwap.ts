@@ -41,7 +41,7 @@ export async function acceptedSwap(options: SwapOptions = {}) {
   const { swap, saved } = await built.get(key)!;
   await restoreZebgen(saved);
   connectZebgen(swap.xin.monero.network);
-  return { ...swap, algod: swap.algod.clone(), params: { ...swap.params } };
+  return { ...swap, algod: swap.algod.clone().serve(), params: { ...swap.params } };
 }
 
 // Ali signs an invite, Zebgen is reinstalled as Xin, who accepts it.

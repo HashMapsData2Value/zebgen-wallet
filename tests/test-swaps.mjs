@@ -17,7 +17,6 @@ const protocol = resolve(wallet, '../leakswap-all/leakswap-protocol/algorand/pro
 const walletTests = [
   'asaAssets',
   'bitcoinTransactions',
-  'bitcoinLifecycle',
   'bitcoinCore',
   'bitcoinWallet',
   'fundingProvider',

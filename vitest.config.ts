@@ -8,7 +8,7 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   // The same polyfills and pre-bundling as the extension build (wxt.config.ts).
   plugins: [nodePolyfills()],
-  optimizeDeps: { include: ['@algorandfoundation/xhd-wallet-api'] },
+  optimizeDeps: { include: ['@algorandfoundation/xhd-wallet-api', 'algorand-msgpack'] },
   resolve: {
     dedupe: ['vite-plugin-node-polyfills'],
     alias: {

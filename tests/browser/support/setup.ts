@@ -5,6 +5,27 @@ import { mockedMoneroWasm, resetMoneroNode } from './moneroNode';
 
 vi.mock('zebgen-monero-wasm', () => mockedMoneroWasm());
 
+// Pass-through spies: the real functions run, tests only count how often keys were used.
+const spy = <T extends Record<string, unknown>>(module: T, ...names: (keyof T)[]) => ({
+  ...module,
+  ...Object.fromEntries(names.map((name) => [name, vi.fn(module[name] as never)])),
+});
+vi.mock('../../../lib/algorand/wallet/algoWallet', async (original) =>
+  spy(await original<Record<string, unknown>>(), 'signRawTransactions'),
+);
+// Saved shares are unlocked on every agreement load to prove possession; a share is only used
+// to sign a revealing settlement or to rebuild a key from a revealed one.
+vi.mock('leakswap-utils/dist/secp256k1.js', async (original) =>
+  spy(
+    await original<Record<string, unknown>>(),
+    'leakySignSecp256k1',
+    'combineSecp256k1PrivateKeys',
+  ),
+);
+vi.mock('../../../lib/bitcoin/wallet/walletVault', async (original) =>
+  spy(await original<Record<string, unknown>>(), 'withBitcoinWalletSigningKey'),
+);
+
 // Uninstalls Zebgen: empty extension storage and IndexedDB stores. Stores are cleared rather
 // than databases deleted, because modules keep their connections open.
 export async function wipeZebgen(): Promise<void> {
@@ -92,6 +113,7 @@ export async function restoreZebgen(snapshot: Snapshot): Promise<void> {
 
 // Each test starts from an uninstalled Zebgen with fresh fake nodes.
 beforeEach(async () => {
+  vi.clearAllMocks();
   await wipeZebgen();
   resetHttp();
   resetMoneroNode();
