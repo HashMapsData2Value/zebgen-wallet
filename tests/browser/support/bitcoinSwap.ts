@@ -24,12 +24,10 @@ import { AlgorandNode } from './algorandNode';
 import { BitcoinNode } from './bitcoinNode';
 import { leakSwapContract } from './leakSwapContract';
 import { restoreZebgen, snapshotZebgen, wipeZebgen } from './setup';
-import { SECRET, SITE, connectZebgen, installZebgen } from './zebgen';
+import { SECRET, SITE, connectZebgen, installZebgen, personas } from './zebgen';
 
 export const ASA_ID = 10458941n;
 export const SATOSHIS = 100_000n;
-type Role = 'ali' | 'xin';
-type Snapshot = Awaited<ReturnType<typeof snapshotZebgen>>;
 
 interface BitcoinSwapOptions {
   asa?: boolean;
@@ -46,28 +44,20 @@ export async function bitcoinSwap({ asa = false, stage = 'funded' }: BitcoinSwap
   if (!built.has(asa)) built.set(asa, buildBitcoinSwap(asa));
   const swap = await built.get(asa)!;
   const chains = swap[stage];
-  const personas = new Map<Role, Snapshot>(Object.entries(chains.personas) as [Role, Snapshot][]);
-  let active: Role = stage === 'funded' ? 'xin' : 'ali';
-  await restoreZebgen(personas.get(active)!);
-  connectZebgen(swap.moneroNetwork);
+  const parties = await personas(
+    chains.personas,
+    stage === 'funded' ? 'xin' : 'ali',
+    swap.moneroNetwork,
+  );
   vi.clearAllMocks();
-  const algod = chains.algod.clone().serve();
-  const btc = chains.btc.clone().serve();
   return {
     ...swap.agreed,
-    algod,
-    btc,
+    algod: chains.algod.clone().serve(),
+    btc: chains.btc.clone().serve(),
     get active() {
-      return active;
+      return parties.active;
     },
-    // Switches the browser to the other party's Zebgen, keeping what this one saved.
-    async become(role: Role) {
-      if (role === active) return;
-      personas.set(active, await snapshotZebgen());
-      await restoreZebgen(personas.get(role)!);
-      connectZebgen(swap.moneroNetwork);
-      active = role;
-    },
+    become: parties.become,
   };
 }
 

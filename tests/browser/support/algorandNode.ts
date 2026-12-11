@@ -81,11 +81,17 @@ export class AlgorandNode {
   history: { txId: string; round: bigint; appId: bigint }[] = [];
   submissions: algosdk.SignedTransaction[][] = [];
   simulations = 0;
+  simulated: algosdk.SignedTransaction[] = [];
   simulationFailure?: string;
+  simulationFailedAt?: number[];
+  // The simulate endpoint itself fails with this node message.
+  simulationError?: string;
+  minFee: number | null = 1000;
   afterSimulation?: () => void;
   loseNextResponse = false;
   indexerOnline = true;
-  // Answers chosen paths with a body of the test's choosing, to model a dishonest node.
+  // Answers chosen paths with a body or Response of the test's choosing (a dishonest or failing
+  // node).
   intercept?: (path: string) => unknown;
 
   // LocalNet has a random genesis per install; testnet presents the public testnet identity.
@@ -265,8 +271,12 @@ export class AlgorandNode {
 
   private simulate(body: Uint8Array): Response {
     this.simulations++;
-    this.afterSimulation?.();
     const request = algosdk.decodeMsgpack(body, algosdk.modelsv2.SimulateRequest);
+    this.simulated = request.txnGroups[0].txns;
+    if (this.simulationError) {
+      this.afterSimulation?.();
+      return json({ message: this.simulationError }, 500);
+    }
     let failureMessage = this.simulationFailure;
     if (!failureMessage) {
       const saved = [this.accounts, this.applications, this.nextAppId] as const;
@@ -281,12 +291,18 @@ export class AlgorandNode {
         [this.accounts, this.applications, this.nextAppId] = saved;
       }
     }
+    // Changes the chain while the answer is on its way back to Zebgen.
+    this.afterSimulation?.();
     return msgpack(
       new algosdk.modelsv2.SimulateResponse({
         version: 2,
         lastRound: this.round,
         txnGroups: [
-          new algosdk.modelsv2.SimulateTransactionGroupResult({ txnResults: [], failureMessage }),
+          new algosdk.modelsv2.SimulateTransactionGroupResult({
+            txnResults: [],
+            failureMessage,
+            failedAt: failureMessage ? this.simulationFailedAt : undefined,
+          }),
         ],
       }),
     );
@@ -313,6 +329,7 @@ export class AlgorandNode {
   private async handle(request: Request): Promise<Response> {
     const path = new URL(request.url).pathname;
     const intercepted = this.intercept?.(path);
+    if (intercepted instanceof Response) return intercepted;
     if (intercepted !== undefined) return json(intercepted);
     if (path === '/v2/transactions/params')
       return json({
@@ -321,7 +338,7 @@ export class AlgorandNode {
         'genesis-hash': this.genesisHash,
         'genesis-id': this.genesisId,
         'last-round': this.round,
-        'min-fee': 1000,
+        ...(this.minFee === null ? {} : { 'min-fee': this.minFee }),
       });
     if (path === '/v2/status' || path.startsWith('/v2/status/wait-for-block-after/'))
       return json({

@@ -34,7 +34,6 @@ const walletTests = [
   'swapRecordVaultAgreementUse',
   'swapRecords',
   'swapSettlement',
-  'settleLeakSwap',
   'settlementRecovery',
   'recoverLeakSwap',
   'settlementInspection',

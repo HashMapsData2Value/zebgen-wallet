@@ -22,6 +22,12 @@ vi.mock('leakswap-utils/dist/secp256k1.js', async (original) =>
     'combineSecp256k1PrivateKeys',
   ),
 );
+vi.mock('../../../lib/wallet/leakySign', async (original) =>
+  spy(await original<Record<string, unknown>>(), 'leakySign'),
+);
+vi.mock('../../../lib/monero/wallet/moneroVault', async (original) =>
+  spy(await original<Record<string, unknown>>(), 'unlockMoneroWallet'),
+);
 vi.mock('../../../lib/bitcoin/wallet/walletVault', async (original) =>
   spy(await original<Record<string, unknown>>(), 'withBitcoinWalletSigningKey'),
 );

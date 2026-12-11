@@ -21,11 +21,11 @@ import { browser } from 'wxt/browser';
 import * as bip39 from '@scure/bip39';
 import { wordlist } from '@scure/bip39/wordlists/english.js';
 import { moneroNode } from './support/moneroNode';
-import { acceptedSwap, APP_ID, ASA, XMR_AMOUNT } from './support/moneroSwap';
+import { ASA, XMR_AMOUNT, moneroSwap } from './support/moneroSwap';
 import { SECRET } from './support/zebgen';
 
-type Swap = Awaited<ReturnType<typeof acceptedSwap>>;
-const app = (swap: Swap) => swap.algod.applications.get(APP_ID)!;
+type Swap = Awaited<ReturnType<typeof moneroSwap>>;
+const app = (swap: Swap) => swap.algod.applications.get(swap.appId)!;
 const xinShare = async (swap: Swap) =>
   (await unlockMoneroWallet(
     SECRET,
@@ -53,7 +53,7 @@ test('a deposit request carries only the agreement identity, never page-chosen p
 
 describe('LeakSwap deposit target', () => {
   test('pays the combined swap address from the normal active wallet, never from Xin’s share', async () => {
-    const swap = await acceptedSwap();
+    const swap = await moneroSwap();
     const share = await xinShare(swap);
     const target = await resolveLeakSwapDeposit(swap.params, SECRET);
     const combined = computeCombinedAddressWithPrivateAndPublic(
@@ -82,7 +82,7 @@ describe('LeakSwap deposit target', () => {
   });
 
   test('is refused once the swap address has received any funds', async () => {
-    const swap = await acceptedSwap();
+    const swap = await moneroSwap();
     const share = await xinShare(swap);
     const target = await resolveLeakSwapDeposit(swap.params, SECRET);
     await assertDepositAddressUnfunded(target);
@@ -103,14 +103,14 @@ describe('LeakSwap deposit target', () => {
   });
 
   test('ignores a restore height belonging to a different network', async () => {
-    const swap = await acceptedSwap({
+    const swap = await moneroSwap({
       xinWallet: { restoreHeight: 3_500_000, restoreNetwork: 'mainnet' },
     });
     expect((await resolveLeakSwapDeposit(swap.params, SECRET)).restoreHeight).toBe(0);
   });
 
   test('prefers the saved coverage height for the selected network', async () => {
-    const swap = await acceptedSwap({
+    const swap = await moneroSwap({
       xinWallet: {
         restoreHeight: 3_500_000,
         restoreNetwork: 'mainnet',
@@ -192,13 +192,13 @@ describe('LeakSwap deposit target', () => {
   for (const [name, change, error] of refusals)
     test(`refuses ${name}`, async () => {
       // The unchanged agreement resolves (first test); only the change causes the refusal.
-      const swap = await acceptedSwap();
+      const swap = await moneroSwap();
       await change(swap);
       await expect(resolveLeakSwapDeposit(swap.params, SECRET)).rejects.toThrow(error);
     });
 
   test('ASA deposits require the authenticated unfrozen tokens and the full ASA sponsor reserve', async () => {
-    const swap = await acceptedSwap({ asa: true });
+    const swap = await moneroSwap({ asa: true });
     expect((await resolveLeakSwapDeposit(swap.params, SECRET)).amountAtomic).toBe(XMR_AMOUNT);
     const escrow = swap.algod.accounts.get(swap.escrow)!;
     const held = escrow.assets![0];
@@ -217,7 +217,7 @@ describe('LeakSwap deposit target', () => {
   });
 
   test('still works when someone adds extra ALGO to the escrow', async () => {
-    const swap = await acceptedSwap();
+    const swap = await moneroSwap();
     swap.algod.accounts.get(swap.escrow)!.amount += 1n;
     expect((await resolveLeakSwapDeposit(swap.params, SECRET)).binding.appId).toBe(
       swap.params.appId,
@@ -225,7 +225,7 @@ describe('LeakSwap deposit target', () => {
   });
 
   test('requires 60 minutes before the deposit deadline', async () => {
-    const swap = await acceptedSwap();
+    const swap = await moneroSwap();
     swap.algod.round = swap.t0 - 1199;
     await expect(resolveLeakSwapDeposit(swap.params, SECRET)).rejects.toThrow(
       /60 minutes.*deposit deadline/,

@@ -16,6 +16,7 @@ import {
 } from '../../../lib/provider/connectionApproval';
 import type { AlgorandNode } from './algorandNode';
 import { BitcoinNode } from './bitcoinNode';
+import { restoreZebgen, snapshotZebgen } from './setup';
 
 export const SECRET = 'correct horse battery staple';
 // The swap page origin every test persona has connected to.
@@ -86,4 +87,28 @@ export async function changeNetworkSettings(): Promise<void> {
     ...settings,
     algorand: { ...settings.algorand, indexer: { ...settings.algorand.indexer, port: 9000 } },
   });
+}
+
+export type Role = 'ali' | 'xin';
+type Snapshot = Awaited<ReturnType<typeof snapshotZebgen>>;
+
+// Both parties' Zebgen installs in one browser: one is active, the other's saved state waits.
+export async function personas(saved: Record<Role, Snapshot>, first: Role, moneroNetwork: string) {
+  const installs = new Map(Object.entries(saved) as [Role, Snapshot][]);
+  let active = first;
+  await restoreZebgen(installs.get(active)!);
+  connectZebgen(moneroNetwork);
+  return {
+    get active() {
+      return active;
+    },
+    // Switches the browser to the other party's Zebgen, keeping what this one saved.
+    async become(role: Role) {
+      if (role === active) return;
+      installs.set(active, await snapshotZebgen());
+      await restoreZebgen(installs.get(role)!);
+      connectZebgen(moneroNetwork);
+      active = role;
+    },
+  };
 }

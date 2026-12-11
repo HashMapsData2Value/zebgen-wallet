@@ -8,6 +8,7 @@ export const moneroNode = {
   receivedAtomic: '0',
   walletBalanceAtomic: '0',
   scans: [] as unknown[][],
+  onScan: undefined as (() => void) | undefined,
 };
 
 export function resetMoneroNode(): void {
@@ -44,6 +45,7 @@ export async function mockedMoneroWasm() {
       }),
     scanFunding: async (...args: unknown[]) => {
       moneroNode.scans.push(args.slice(3, 6));
+      moneroNode.onScan?.();
       return {
         receivedAtomic: moneroNode.receivedAtomic,
         matureAtomic: moneroNode.receivedAtomic,

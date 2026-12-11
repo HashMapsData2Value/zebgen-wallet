@@ -1,19 +1,30 @@
-import algosdk from 'algosdk';
-import { hexToBytes } from '@noble/hashes/utils.js';
-import { acceptSwapInvite, createSwapInvite } from '../../../lib/wallet/swapHandshakeVault';
+import { vi } from 'vitest';
+import {
+  acceptSwapInvite,
+  confirmSwapAcceptance,
+  createSwapInvite,
+} from '../../../lib/wallet/swapHandshakeVault';
 import { agreementSponsorAddress } from '../../../lib/wallet/swapAgreementArtifact';
 import { agreementSponsorFunding } from '../../../lib/wallet/swapAgreementTransactions';
-import { swapContract } from '../../../lib/swap/contracts';
+import { deploySwap, prepareSwapDeployment } from '../../../lib/swap/deploySwap';
 import {
   MIN_CLAIM_WINDOW_ROUNDS,
   MIN_DEPOSIT_WINDOW_ROUNDS,
 } from '../../../lib/wallet/swapTimingPolicy';
 import { AlgorandNode } from './algorandNode';
+import { leakSwapContract } from './leakSwapContract';
 import { moneroNode } from './moneroNode';
-import { restoreZebgen, snapshotZebgen, wipeZebgen } from './setup';
-import { SECRET, connectZebgen, installZebgen, type FundingWalletOptions } from './zebgen';
+import { snapshotZebgen, restoreZebgen, wipeZebgen } from './setup';
+import {
+  SECRET,
+  SITE,
+  connectZebgen,
+  installZebgen,
+  personas,
+  type FundingWalletOptions,
+  type Role,
+} from './zebgen';
 
-export const APP_ID = 42n;
 export const XMR_AMOUNT = '100000000001';
 export const ALGO_AMOUNT = '5000000';
 export const ASA = { id: '10458941', amount: '123456789', decimals: 6 };
@@ -21,33 +32,39 @@ export const ASA = { id: '10458941', amount: '123456789', decimals: 6 };
 interface SwapOptions {
   asa?: boolean;
   xinWallet?: FundingWalletOptions;
+  // The party whose Zebgen is active when the test starts.
+  as?: Role;
 }
 
-type Built = {
-  swap: Awaited<ReturnType<typeof buildAcceptedSwap>>;
-  saved: Awaited<ReturnType<typeof snapshotZebgen>>;
-};
-const built = new Map<string, Promise<Built>>();
+const built = new Map<string, ReturnType<typeof buildMoneroSwap>>();
 
-// Xin's Zebgen holding a real accepted agreement, beside a chain where Ali deployed and funded
-// the swap. Each agreement is built once and its saved state replayed for every test.
-export async function acceptedSwap(options: SwapOptions = {}) {
+// Two Zebgen installs holding one real ALGO/XMR (or ASA/XMR) agreement, beside a chain where Ali
+// deployed the escrow through Zebgen and funded it. Each agreement is built once; every test
+// replays the saved installs and chain.
+export async function moneroSwap({ as = 'xin', ...options }: SwapOptions = {}) {
   const key = JSON.stringify(options);
-  if (!built.has(key))
-    built.set(
-      key,
-      buildAcceptedSwap(options).then(async (swap) => ({ swap, saved: await snapshotZebgen() })),
-    );
-  const { swap, saved } = await built.get(key)!;
-  await restoreZebgen(saved);
-  connectZebgen(swap.xin.monero.network);
-  return { ...swap, algod: swap.algod.clone().serve(), params: { ...swap.params } };
+  if (!built.has(key)) built.set(key, buildMoneroSwap(options));
+  const swap = await built.get(key)!;
+  const parties = await personas(swap.personas, as, swap.xin.monero.network);
+  vi.clearAllMocks();
+  return {
+    ...swap.agreed,
+    xin: swap.xin,
+    ali: swap.ali,
+    algod: swap.algod.clone().serve(),
+    params: { ...swap.agreed.params },
+    get active() {
+      return parties.active;
+    },
+    become: parties.become,
+  };
 }
 
-// Ali signs an invite, Zebgen is reinstalled as Xin, who accepts it.
-async function buildAcceptedSwap({ asa = false, xinWallet = {} }: SwapOptions) {
+async function buildMoneroSwap({ asa = false, xinWallet = {} }: SwapOptions) {
   await wipeZebgen();
   const algod = new AlgorandNode(asa ? 'testnet' : 'localnet');
+  algod.contract = leakSwapContract;
+  if (asa) algod.assets.set(BigInt(ASA.id), { decimals: ASA.decimals });
   const t0 = algod.round + MIN_DEPOSIT_WINDOW_ROUNDS + 100;
   const t1 = t0 + MIN_CLAIM_WINDOW_ROUNDS + 100;
   const terms = asa
@@ -64,51 +81,62 @@ async function buildAcceptedSwap({ asa = false, xinWallet = {} }: SwapOptions) {
     : { algoAmount: ALGO_AMOUNT, deadlineUnit: 'round' as const, t0, t1, xmrAmount: XMR_AMOUNT };
 
   const ali = await installZebgen(algod);
-  const invite = await createSwapInvite(terms, SECRET);
+  algod.accounts.set(ali.algoAddress, {
+    amount: 20_000_000n,
+    assets: asa ? [{ id: BigInt(ASA.id), amount: BigInt(ASA.amount) }] : [],
+  });
+  const invite = await createSwapInvite(terms, SECRET, SITE);
+  const aliInvited = await snapshotZebgen();
   await wipeZebgen();
 
   const xin = await installZebgen(algod, xinWallet);
   moneroNode.walletBalanceAtomic = (BigInt(XMR_AMOUNT) * 2n).toString();
-  const accepted = await acceptSwapInvite(invite.link, SECRET);
-  const agreement = { offer: accepted.offer, acceptance: accepted.acceptance };
-  const offer = accepted.offer.payload;
+  const accepted = await acceptSwapInvite(invite.link, SECRET, undefined, SITE);
+  const xinAccepted = await snapshotZebgen();
 
-  const contract = swapContract(asa ? 'asa-ed25519' : 'algo-ed25519');
-  algod.applications.set(APP_ID, {
-    creator: ali.algoAddress,
-    approval: contract.approvalProgram,
-    clear: contract.clearProgram,
-    globals: {
-      aliAlgoAddr: algosdk.decodeAddress(ali.algoAddress).publicKey,
-      xinAlgoAddr: algosdk.decodeAddress(xin.algoAddress).publicKey,
-      aliXternalPK: hexToBytes(offer.aliPublicSpendKey),
-      xinXternalPK: hexToBytes(accepted.acceptance.payload.xinPublicSpendKey),
-      t0: BigInt(t0),
-      t1: BigInt(t1),
-      aliReady: 0n,
-      ...(asa ? { swapAsset: BigInt(ASA.id), quantity: BigInt(ASA.amount) } : {}),
-    },
-  });
-  const escrow = algod.appAddress(APP_ID);
-  algod.accounts.set(
-    escrow,
-    asa
-      ? { amount: 200_000n, assets: [{ id: BigInt(ASA.id), amount: BigInt(ASA.amount) }] }
-      : { amount: BigInt(ALGO_AMOUNT) },
+  await restoreZebgen(aliInvited);
+  connectZebgen(ali.monero.network);
+  await confirmSwapAcceptance(accepted.link, SECRET);
+  const digest = invite.offerDigest;
+  const receipt = await deploySwap(
+    await prepareSwapDeployment(
+      { agreementDigest: digest, maxFeeMicroAlgos: '8000' },
+      SECRET,
+      SITE,
+    ),
+    SECRET,
+    SITE,
   );
-  const sponsor = agreementSponsorAddress(APP_ID, agreement);
+  const agreement = { offer: accepted.offer, acceptance: accepted.acceptance };
+  const appId = BigInt(receipt.appId);
+  const escrow = receipt.appAddress;
+  const sponsor = agreementSponsorAddress(appId, agreement);
+  // Ali's funding group, built by the swap page, leaves the escrow and fee sponsor funded.
+  if (asa) {
+    algod.applications.get(appId)!.globals.initialized = 1n;
+    algod.accounts.set(escrow, {
+      amount: 200_000n,
+      assets: [{ id: BigInt(ASA.id), amount: BigInt(ASA.amount) }],
+    });
+    algod.account(ali.algoAddress).assets = [{ id: BigInt(ASA.id), amount: 0n }];
+  } else algod.accounts.set(escrow, { amount: BigInt(ALGO_AMOUNT) });
   algod.accounts.set(sponsor, { amount: agreementSponsorFunding(agreement) });
 
   return {
     algod,
-    t0,
-    t1,
     ali,
     xin,
-    agreement,
-    offer,
-    escrow,
-    sponsor,
-    params: { agreementDigest: invite.offerDigest, appId: APP_ID.toString() },
+    personas: { ali: await snapshotZebgen(), xin: xinAccepted },
+    agreed: {
+      t0,
+      t1,
+      agreement,
+      offer: accepted.offer.payload,
+      digest,
+      appId,
+      escrow,
+      sponsor,
+      params: { agreementDigest: digest, appId: receipt.appId },
+    },
   };
 }
