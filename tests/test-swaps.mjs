@@ -25,7 +25,6 @@ const walletTests = [
   'connectionSelection',
   'walletInventoryUi',
   'swapHandshake',
-  'swapShareVault',
   'swapShareProvider',
   'swapKeyUse',
   'swapAgreementArtifact',

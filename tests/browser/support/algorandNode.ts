@@ -94,16 +94,19 @@ export class AlgorandNode {
   // node).
   intercept?: (path: string) => unknown;
 
-  // LocalNet has a random genesis per install; testnet presents the public testnet identity.
+  // LocalNet has a random genesis per install; public networks present their real identity.
   constructor(
-    readonly network: 'localnet' | 'testnet' = 'localnet',
+    readonly network: 'localnet' | 'testnet' | 'mainnet' = 'localnet',
     serve = true,
   ) {
-    this.genesisId = network === 'testnet' ? 'testnet-v1.0' : 'dockernet-v1';
-    this.genesisHash =
-      network === 'testnet'
-        ? 'SGO1GKSzyE7IEPItTxCByw9x8FmnrCDexi9/cOUJOiI='
-        : b64(crypto.getRandomValues(new Uint8Array(32)));
+    this.genesisId = { localnet: 'dockernet-v1', testnet: 'testnet-v1.0', mainnet: 'mainnet-v1.0' }[
+      network
+    ];
+    this.genesisHash = {
+      localnet: b64(crypto.getRandomValues(new Uint8Array(32))),
+      testnet: 'SGO1GKSzyE7IEPItTxCByw9x8FmnrCDexi9/cOUJOiI=',
+      mainnet: 'wGHE2Pwdvd7S12BL5FaOP20EGYesN73ktiC1qzkkit8=',
+    }[network];
     if (serve) this.serve();
   }
 

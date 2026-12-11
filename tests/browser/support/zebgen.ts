@@ -41,21 +41,27 @@ export async function installZebgen(
   algod: AlgorandNode,
   wallet: FundingWalletOptions = {},
   bitcoin?: BitcoinNode,
+  // A known identity and password, e.g. to reinstall Zebgen on a new device.
+  { mnemonic = bip39.generateMnemonic(wordlist, 256), secret = SECRET } = {},
 ) {
   const algorand = cloneAlgorandPreset(algod.network);
   algorand.algod = algod.endpoint;
   algorand.indexer = algod.indexerEndpoint;
   // The Monero network Zebgen pairs with each Algorand network for swaps.
-  const monero = cloneMoneroPreset(algod.network === 'testnet' ? 'stagenet' : 'regtest');
+  const monero = cloneMoneroPreset(
+    { localnet: 'regtest', testnet: 'stagenet', mainnet: 'mainnet' }[algod.network] as
+      | 'regtest'
+      | 'stagenet'
+      | 'mainnet',
+  );
   await saveNetworkSettings({ algorand, monero });
   connectZebgen(monero.network);
-  await createWalletLock(SECRET);
-  const mnemonic = bip39.generateMnemonic(wordlist, 256);
-  const { algoAddress } = await importAlgoMnemonic(mnemonic, SECRET);
+  await createWalletLock(secret);
+  const { algoAddress } = await importAlgoMnemonic(mnemonic, secret);
   const funding = generateMoneroKeyMaterial(monero.networkType);
   const fundingWalletId = await saveMoneroWallet(
     funding,
-    SECRET,
+    secret,
     wallet.restoreHeight ?? 12,
     true,
     wallet.restoreNetwork ?? monero.network,
@@ -66,13 +72,14 @@ export async function installZebgen(
     await saveBitcoinEndpoint(bitcoin.network, BitcoinNode.origin);
     ({ address: bitcoinAddress } = await importBitcoinWallet(
       bip39.generateMnemonic(wordlist, 256),
-      SECRET,
+      secret,
       { network: bitcoin.network, account: 0 },
     ));
   }
   await approveConnection(SITE, await activeConnectionAccounts());
   return {
     algoAddress: algoAddress as string,
+    mnemonic,
     funding,
     fundingWalletId,
     monero,
