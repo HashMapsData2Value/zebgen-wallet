@@ -11,7 +11,13 @@ import { generateMoneroKeyMaterial } from '../../lib/monero/wallet/keyMaterial';
 import { openRecord, sealRecord } from '../../lib/wallet/seedVault';
 import { SWAP_TREASURY } from '../../lib/swap/contractActions';
 import { swapContract } from '../../lib/swap/contracts';
-import { ASA, XMR_AMOUNT, moneroSwap } from './support/moneroSwap';
+import {
+  ASA,
+  XMR_AMOUNT,
+  moneroSwap,
+  replaceSavedShare,
+  storeAsLegacyAgreement,
+} from './support/moneroSwap';
 import { moneroNode } from './support/moneroNode';
 import { extensionFaults } from './support/extension';
 import { SECRET, SITE } from './support/zebgen';
@@ -68,16 +74,6 @@ function expectSettled(swap: Swap, result: { txId: string; confirmedRound: strin
     group.map(({ txn }) => txn.txID()),
   );
   return group;
-}
-// The saved swap share no longer holds the key the agreement was made with.
-async function replaceSavedShare() {
-  const entries = await browser.storage.local.get(null);
-  const [key] = Object.keys(entries).filter((key) => key.startsWith('leakswapShare:'));
-  const saved = await openRecord<object>(entries[key], SECRET, 'share');
-  const other = generateMoneroKeyMaterial(0).privateSpendKey;
-  await browser.storage.local.set({
-    [key]: await sealRecord({ ...saved, privateSpendKey: other }, SECRET),
-  });
 }
 function signaturesAtSimulation(swap: Swap) {
   const seen: number[] = [];
@@ -352,20 +348,7 @@ describe('native leaky settlement', () => {
     'a legacy timestamp %s saved by an older Zebgen is refused before disclosure',
     async (action) => {
       const swap = await settlement(action);
-      const entries = await browser.storage.local.get(null);
-      for (const key of Object.keys(entries).filter((key) =>
-        /^leakswapHandshake:.*:accepte?d?$/.test(key),
-      )) {
-        const saved = await openRecord<{ offer: { payload: Record<string, unknown> } }>(
-          entries[key],
-          SECRET,
-          'agreement',
-        );
-        const { deadlineUnit: _unit, createdRound: _round, ...legacy } = saved.offer.payload;
-        await browser.storage.local.set({
-          [key]: await sealRecord({ ...saved, offer: { ...saved.offer, payload: legacy } }, SECRET),
-        });
-      }
+      await storeAsLegacyAgreement();
       await expect(settle(swap, action)).rejects.toThrow(/Legacy timestamp/);
       expect(shareUnlocks()).toBe(0);
       expect(swap.algod.simulations).toBe(0);
