@@ -1,4 +1,6 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
+import { createElement } from 'react';
+import { page, userEvent } from 'vitest/browser';
 import {
   assertDepositAddressUnfunded,
   assertSameDepositTarget,
@@ -22,7 +24,10 @@ import * as bip39 from '@scure/bip39';
 import { wordlist } from '@scure/bip39/wordlists/english.js';
 import { moneroNode } from './support/moneroNode';
 import { ASA, XMR_AMOUNT, moneroSwap } from './support/moneroSwap';
-import { SECRET } from './support/zebgen';
+import { SECRET, SITE } from './support/zebgen';
+import { render, unmount } from './support/render';
+import { activeConnectionAccounts } from '../../lib/provider/connectionApproval';
+import LeakSwapDeposit from '../../entrypoints/popup/LeakSwapDeposit';
 
 type Swap = Awaited<ReturnType<typeof moneroSwap>>;
 const app = (swap: Swap) => swap.algod.applications.get(swap.appId)!;
@@ -232,5 +237,172 @@ describe('LeakSwap deposit target', () => {
     );
     swap.algod.round = swap.t0 - 1200;
     await resolveLeakSwapDeposit(swap.params, SECRET);
+  });
+});
+
+describe('deposit approval window', () => {
+  const alertText = () => document.querySelector('[role=alert]')?.textContent ?? '';
+  // Xin's approval popup for a deposit request, driven through the real DOM.
+  async function approval() {
+    const swap = await moneroSwap();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    moneroNode.walletBalanceAtomic = (10n ** 15n).toString();
+    const target = await resolveLeakSwapDeposit(swap.params, SECRET);
+    const messages = vi.spyOn(browser.runtime, 'sendMessage');
+    const sent = (type: string) =>
+      messages.mock.calls.filter(
+        ([message]) => (message as unknown as { type: string }).type === type,
+      ).length;
+    const onComplete = vi.fn(async () => {});
+    const onCancel = vi.fn(async () => {});
+    const open = () =>
+      render(
+        createElement(LeakSwapDeposit, {
+          params: swap.params,
+          target,
+          origin: SITE,
+          accounts: accounts!,
+          secret: SECRET,
+          onComplete,
+          onCancel,
+        }),
+      );
+    const accounts = await activeConnectionAccounts();
+    await open();
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    return {
+      swap,
+      target,
+      onComplete,
+      onCancel,
+      open,
+      button,
+      prepared: () => sent('wallet:prepareTransaction'),
+      submitted: () => sent('wallet:submitTransaction'),
+      discarded: () => sent('wallet:discardTransactions'),
+      review: async () => {
+        await userEvent.click(button('Review deposit and fee'));
+        await expect.element(button('Review deposit and fee')).not.toBeInTheDocument();
+      },
+      reviewed: () => expect.element(page.getByLabelText('Password or PIN')).toBeInTheDocument(),
+      send: async (password = SECRET) => {
+        await userEvent.fill(page.getByLabelText('Password or PIN'), password);
+        await userEvent.click(button('Send deposit'));
+        await expect.element(button('Sending...')).not.toBeInTheDocument();
+      },
+    };
+  }
+
+  test('requires explicit preparation, a visible fee review and a separate password-confirmed Send', async () => {
+    const window = await approval();
+    expect(window.prepared()).toBe(0);
+    await window.review();
+    await window.reviewed();
+    expect(window.prepared()).toBe(1);
+    expect(window.submitted()).toBe(0);
+    const text = document.body.textContent!.replace(/\s+/g, ' ');
+    expect(text).toMatch(/Funding wallet.*Swap deposit address.*Amount.*Transaction fee.*Total/);
+    expect(text).toContain(window.target.sender);
+    expect(text).toContain(window.target.recipient);
+    await expect.element(window.button('Send deposit')).toBeDisabled();
+    await window.send();
+    await expect.element(page.getByText(/^Relayed/)).toBeInTheDocument();
+    expect(window.submitted()).toBe(1);
+    expect(moneroNode.relays).toHaveLength(1);
+    const hash = moneroNode.built.get(moneroNode.relays[0]);
+    expect(window.onComplete).toHaveBeenCalledWith(
+      expect.objectContaining({ transactionHash: hash, amountAtomic: window.target.amountAtomic }),
+    );
+    await expect.element(window.button('Review deposit and fee')).not.toBeInTheDocument();
+  });
+
+  test('cancel discards the prepared payment without sending; closing the window discards too', async () => {
+    const window = await approval();
+    await window.review();
+    await window.reviewed();
+    await userEvent.click(window.button('Cancel'));
+    await expect.poll(() => window.onCancel.mock.calls.length).toBe(1);
+    unmount();
+    expect(window.discarded()).toBe(2);
+    expect(window.submitted()).toBe(0);
+    expect(window.onComplete).not.toHaveBeenCalled();
+    expect(moneroNode.relays).toEqual([]);
+  });
+
+  test('an uncertain relay never reports success and cannot be retried in this approval', async () => {
+    const window = await approval();
+    moneroNode.relayFault = 'lost';
+    await window.review();
+    await window.reviewed();
+    await window.send();
+    await expect.poll(alertText, { timeout: 60_000 }).toMatch(/Relay outcome unknown/);
+    expect(window.submitted()).toBe(1);
+    expect(window.onComplete).not.toHaveBeenCalled();
+    await expect.element(window.button('Review deposit and fee')).not.toBeInTheDocument();
+    await expect.element(window.button('Send deposit')).not.toBeInTheDocument();
+  });
+
+  test('an expired background review clears the form and allows a fresh preparation', async () => {
+    const window = await approval();
+    await window.review();
+    await window.reviewed();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.now() + 11 * 60_000);
+    await window.send();
+    vi.useRealTimers();
+    await expect.poll(alertText, { timeout: 60_000 }).toMatch(/expired/);
+    await expect.element(window.button('Send deposit')).not.toBeInTheDocument();
+    await window.review();
+    await window.reviewed();
+    await window.send();
+    expect(window.prepared()).toBe(2);
+    expect(window.onComplete).toHaveBeenCalledTimes(1);
+  });
+
+  test('a reopened approval shows the saved attempt and guidance without allowing a new deposit', async () => {
+    const window = await approval();
+    await window.review();
+    await window.reviewed();
+    await window.send();
+    const hash = moneroNode.built.get(moneroNode.relays[0])!;
+    // The deposit is on chain; the page asks again and a new approval window opens.
+    moneroNode.receivedAtomic = window.target.amountAtomic;
+    unmount();
+    await window.open();
+    await userEvent.click(window.button('Review deposit and fee'));
+    await expect
+      .poll(alertText, { timeout: 60_000 })
+      .toMatch(new RegExp(`${hash}.*Do not deposit again.*outgoing activity`));
+    await expect.element(window.button('Review deposit and fee')).not.toBeInTheDocument();
+    await expect.element(window.button('Send deposit')).not.toBeInTheDocument();
+    expect(window.submitted()).toBe(1);
+  });
+
+  const changes: [string, () => unknown, boolean][] = [
+    [
+      'the funding wallet changed',
+      async () => saveMoneroWallet(generateMoneroKeyMaterial(0), SECRET, 12, true, 'regtest'),
+      true,
+    ],
+    [
+      'the site was disconnected',
+      () => browser.storage.local.remove('zebgen:accountConnections:v1'),
+      true,
+    ],
+    ['the builder paid another amount', () => (moneroNode.builtAmountAtomic = '1'), false],
+  ];
+  test.each(changes)('blocks Send when %s', async (_name, change, afterReview) => {
+    const window = await approval();
+    if (!afterReview) await change();
+    await userEvent.click(window.button('Review deposit and fee'));
+    if (afterReview) {
+      await window.reviewed();
+      await change();
+      await window.send();
+    }
+    await expect.element(page.getByRole('alert')).toBeInTheDocument();
+    expect(window.submitted()).toBe(0);
+    expect(window.onComplete).not.toHaveBeenCalled();
+    expect(moneroNode.relays).toEqual([]);
   });
 });

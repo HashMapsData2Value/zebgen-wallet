@@ -7,6 +7,12 @@ import { cloneAlgorandPreset, cloneMoneroPreset } from '../../../lib/network/net
 import { generateMoneroKeyMaterial } from '../../../lib/monero/wallet/keyMaterial';
 import { saveMoneroWallet } from '../../../lib/wallet/moneroVault';
 import { onExtensionMessage } from './extension';
+import {
+  discardPreparedTransactions,
+  prepareTransaction,
+  submitPreparedTransaction,
+  type PrepareTransactionRequest,
+} from '../../../lib/wallet/transactionService';
 import { moneroNode } from './moneroNode';
 import { importBitcoinWallet } from '../../../lib/bitcoin/wallet/walletVault';
 import { saveBitcoinEndpoint } from '../../../lib/bitcoin/networkConnection';
@@ -32,7 +38,19 @@ export interface FundingWalletOptions {
 export function connectZebgen(moneroNetwork: string): void {
   moneroNode.network = moneroNetwork;
   onExtensionMessage('monero:probeDaemon', () => ({ ok: true, height: moneroNode.height }));
+  // The background worker's prepared-transaction service, for the popup page as owner.
+  onExtensionMessage('wallet:prepareTransaction', (message) =>
+    prepareTransaction(POPUP, message.request as PrepareTransactionRequest),
+  );
+  onExtensionMessage('wallet:submitTransaction', (message) =>
+    submitPreparedTransaction(POPUP, message.id as string, message.lockSecret as string),
+  );
+  onExtensionMessage('wallet:discardTransactions', () => {
+    discardPreparedTransactions(POPUP);
+    return { ok: true };
+  });
 }
+const POPUP = 'popup';
 
 // A freshly installed Zebgen set up through its own APIs: lock, Algorand seed, a normal Monero
 // funding wallet, optionally a Bitcoin wallet, settings pointing at the fake nodes, and an

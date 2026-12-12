@@ -1,9 +1,10 @@
 import { beforeEach, vi } from 'vitest';
 import { browser, resetExtension } from './extension';
+import { unmount } from './render';
 import { resetHttp } from './http';
 import { mockedMoneroWasm, resetMoneroNode } from './moneroNode';
 
-vi.mock('zebgen-monero-wasm', () => mockedMoneroWasm());
+vi.mock('zebgen-monero-wasm', (original) => mockedMoneroWasm(original));
 
 // Pass-through spies: the real functions run, tests only count how often keys were used.
 const spy = <T extends Record<string, unknown>>(module: T, ...names: (keyof T)[]) => ({
@@ -119,6 +120,8 @@ export async function restoreZebgen(snapshot: Snapshot): Promise<void> {
 
 // Each test starts from an uninstalled Zebgen with fresh fake nodes.
 beforeEach(async () => {
+  // A popup left open by the previous test closes before anything is observed.
+  unmount();
   vi.clearAllMocks();
   await wipeZebgen();
   resetHttp();

@@ -53,7 +53,10 @@ export const browser = {
     session: storageArea(),
     onChanged: listeners,
   },
-  permissions: { contains: async () => extensionFaults.hostPermission },
+  permissions: {
+    contains: async () => extensionFaults.hostPermission,
+    request: async () => extensionFaults.hostPermission,
+  },
   runtime: {
     id: 'zebgen-test',
     getURL: (path: string) => `chrome-extension://zebgen-test/${path.replace(/^\//, '')}`,

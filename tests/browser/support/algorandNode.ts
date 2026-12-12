@@ -80,6 +80,10 @@ export class AlgorandNode {
   // Indexed application calls, kept when the pending pool prunes them.
   history: { txId: string; round: bigint; appId: bigint }[] = [];
   submissions: algosdk.SignedTransaction[][] = [];
+  // When false, submitted groups wait in the pool until confirmPool(); a pool entry may carry
+  // the node's rejection.
+  confirmSubmissions = true;
+  pool = new Map<string, { group: algosdk.SignedTransaction[]; poolError?: string }>();
   simulations = 0;
   simulated: algosdk.SignedTransaction[] = [];
   simulationFailure?: string;
@@ -244,9 +248,24 @@ export class AlgorandNode {
       algosdk.decodeSignedTransaction(algosdk.msgpackRawEncode(entry as object)),
     );
     this.submissions.push(signed);
-    const round = BigInt(this.round) + 1n;
     if (signed.some(({ txn }) => this.confirmed.has(txn.txID())))
       return json({ message: 'transaction already in ledger' }, 400);
+    if (!this.confirmSubmissions) {
+      for (const { txn } of signed) this.pool.set(txn.txID(), { group: signed });
+      return json({ txId: signed[0].txn.txID() });
+    }
+    return this.confirm(signed);
+  }
+
+  // Confirms every waiting group in the next round.
+  confirmPool(): void {
+    const groups = new Set([...this.pool.values()].map(({ group }) => group));
+    this.pool.clear();
+    for (const group of groups) this.confirm(group);
+  }
+
+  private confirm(signed: algosdk.SignedTransaction[]): Response {
+    const round = BigInt(this.round) + 1n;
     let created: Map<string, bigint>;
     try {
       created = this.apply(
@@ -360,6 +379,14 @@ export class AlgorandNode {
       return this.simulate(new Uint8Array(await request.arrayBuffer()));
     const pending = /^\/v2\/transactions\/pending\/([A-Z2-7]{52})$/.exec(path);
     if (pending) {
+      const waiting = this.pool.get(pending[1]);
+      if (waiting)
+        return msgpack(
+          new algosdk.modelsv2.PendingTransactionResponse({
+            poolError: waiting.poolError ?? '',
+            txn: waiting.group.find(({ txn }) => txn.txID() === pending[1])!,
+          }),
+        );
       const found = this.confirmed.get(pending[1]);
       if (!found) return json({ message: 'txn does not exist' }, 404);
       return msgpack(

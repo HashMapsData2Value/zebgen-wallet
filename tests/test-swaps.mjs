@@ -35,7 +35,6 @@ const walletTests = [
   'settlementRecovery',
   'recoverLeakSwap',
   'settlementInspection',
-  'leakSwapDeposit',
   'depositAttempt',
   'combinedAddressContext',
   'combinedRecovery',
